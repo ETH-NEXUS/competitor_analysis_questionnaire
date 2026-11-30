@@ -10,8 +10,8 @@ from django.core.exceptions import PermissionDenied
 from django.test import Client, RequestFactory, TestCase
 from django.urls import reverse
 
-from .analysis import analysis, analysis_css, analysis_js, delete_submissions, export_csv, save_other_grouping, save_vendor_outreach
-from .models import OtherAnswerGrouping, QuestionnaireResponse, VendorInvitation
+from .analysis import analysis, analysis_css, analysis_js, delete_submissions, export_csv, save_other_grouping, save_question_note, save_vendor_outreach
+from .models import OtherAnswerGrouping, QuestionNote, QuestionnaireResponse, VendorInvitation
 from .serializers import ClinicalOfferingSerializer, QuestionnaireResponseSerializer
 
 
@@ -37,7 +37,7 @@ class AnalysisTests(TestCase):
         return request
 
     def test_both_routes_require_superuser(self):
-        for view in (analysis, analysis_css, analysis_js, export_csv, save_other_grouping, save_vendor_outreach, delete_submissions):
+        for view in (analysis, analysis_css, analysis_js, export_csv, save_other_grouping, save_question_note, save_vendor_outreach, delete_submissions):
             self.assertEqual(
                 view(self.request("/admin/analysis/", authenticated=False)).status_code, 302
             )
@@ -895,3 +895,28 @@ class AnalysisTests(TestCase):
         self.assertEqual(
             OtherAnswerGrouping.objects.get(question_id="apiTypes").group_label, "Web services"
         )
+
+    def post_note(self, payload):
+        request = self.factory.post("/admin/analysis/notes/", data=json.dumps(payload), content_type="application/json")
+        request.user = SimpleNamespace(pk=1, is_active=True, is_authenticated=True, is_superuser=True, get_username=lambda: "neala")
+        request._dont_enforce_csrf_checks = True
+        return save_question_note(request)
+
+    def test_question_note_is_saved_shown_and_leaves_answers_unchanged(self):
+        before = QuestionnaireResponse.objects.values().get(pk=self.row.pk)
+        response = self.post_note({"question_id": "deployment", "text": "  MEDeHelp counted as SaaS  "})
+        self.assertEqual(response.status_code, 200)
+        note = QuestionNote.objects.get(question_id="deployment")
+        self.assertEqual((note.text, note.updated_by), ("MEDeHelp counted as SaaS", "neala"))
+        self.assertEqual(self.post_note({"question_id": "deployment", "text": "Updated"}).status_code, 200)
+        self.assertEqual(QuestionNote.objects.count(), 1)
+        page = analysis(self.request("/admin/analysis/")).content.decode()
+        self.assertIn("Updated", page)
+        self.assertEqual(QuestionnaireResponse.objects.values().get(pk=self.row.pk), before)
+
+    def test_question_note_rejects_unknown_question_and_extra_fields(self):
+        self.assertEqual(self.post_note({"question_id": "nope", "text": "x"}).status_code, 400)
+        self.assertEqual(self.post_note({"question_id": "deployment", "text": "x", "other": 1}).status_code, 400)
+        self.assertEqual(self.post_note({"question_id": "deployment", "text": "x" * 5001}).status_code, 400)
+        self.assertFalse(QuestionNote.objects.exists())
+

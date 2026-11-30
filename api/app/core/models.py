@@ -169,6 +169,18 @@ class OtherAnswerGrouping(models.Model):
         return f"{self.question_id}: {self.normalized_answer} → {self.group_label}"
 
 
+class QuestionNote(models.Model):
+    """Analyst note for one question; never changes vendor answers."""
+
+    question_id = models.CharField(max_length=100, unique=True)
+    text = models.TextField(blank=True)
+    updated_by = models.CharField(max_length=150, blank=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def __str__(self):
+        return f"Note on {self.question_id}"
+
+
 class VendorInvitation(models.Model):
     CATEGORY_CHOICES = [
         ("cis", "Hospital-wide CIS / EHR"),

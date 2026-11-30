@@ -35,6 +35,10 @@ function markSubmissionsSeen() {
 const groupingUrl = document.getElementById('grouping-url').dataset.url;
 const deleteUrl = document.getElementById('delete-url').dataset.url;
 const vendorUrl = document.getElementById('vendor-url').dataset.url;
+const notesUrl = document.getElementById('notes-url').dataset.url;
+data.question_notes = data.question_notes || [];
+const openOverviewRows = new Set();
+const openNoteEditors = new Set();
 const csrfToken = document.querySelector('#grouping-security input[name=csrfmiddlewaretoken]').value;
 const productFilters = { function: '', specialty: '', source: '' };
 const openEditors = new Set();
@@ -445,6 +449,67 @@ function addGroup(groups, label, response) {
 const normalizeOther = value => value.trim().replace(/\s+/g, ' ').toLowerCase();
 const otherOption = q => q.id === 'certifications' ? undefined : (q.options || []).find(label => /^Other(?:\b|\s*\()/i.test(label));
 const groupingMap = id => new Map(data.other_groupings.filter(item => item.question_id === id).map(item => [item.answer, item.group]));
+// Other answers that were manually counted as one of the question's standard options.
+function manualCounts(q, response) {
+  const grouped = groupingMap(q.id);
+  const standard = (q.options || []).filter(option => option !== otherOption(q));
+  return otherItems(q, response)
+    .map(item => ({ item, group: grouped.get(normalizeOther(item)) }))
+    .filter(entry => entry.group && standard.includes(entry.group));
+}
+function manualCountLines(q, rows) {
+  return sortedVendors(rows).flatMap(response => manualCounts(q, response)
+    .map(entry => `${productLabel(response)}: “${entry.item}” counted as ${entry.group}`));
+}
+function noteFor(questionId) { return data.question_notes.find(item => item.question_id === questionId); }
+async function saveNote(q, textarea, status) {
+  status.textContent = 'Saving…';
+  try {
+    const response = await fetch(notesUrl, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrfToken },
+      body: JSON.stringify({ question_id: q.id, text: textarea.value }),
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const saved = await response.json();
+    data.question_notes = data.question_notes.filter(item => item.question_id !== q.id);
+    if (saved.text) data.question_notes.push(saved);
+    openNoteEditors.delete(q.id);
+    render();
+  } catch {
+    status.textContent = 'Could not save the note. Please try again.';
+  }
+}
+function noteBox(q, rows) {
+  const box = node('div', undefined, 'question-note');
+  const note = noteFor(q.id);
+  const manual = rows ? manualCountLines(q, rows) : [];
+  if (manual.length) {
+    const list = node('ul', undefined, 'manual-counts');
+    for (const line of manual) list.append(node('li', line));
+    box.append(node('strong', 'Grouped manually'), list);
+  }
+  if (note) {
+    box.append(node('strong', 'Note'), node('p', note.text, 'note-text'));
+    const when = note.updated_at ? new Date(note.updated_at).toLocaleDateString() : '';
+    if (note.updated_by || when) box.append(node('small', [note.updated_by, when].filter(Boolean).join(' · '), 'muted'));
+  }
+  const editor = node('details', undefined, 'note-editor');
+  editor.open = openNoteEditors.has(q.id);
+  editor.addEventListener('toggle', () => { if (editor.open) openNoteEditors.add(q.id); else openNoteEditors.delete(q.id); });
+  editor.append(node('summary', note ? 'Edit note' : 'Add note'));
+  const textarea = node('textarea');
+  textarea.maxLength = 5000; textarea.rows = 4; textarea.value = note?.text || '';
+  textarea.setAttribute('aria-label', `Note for Q${q.number}`);
+  const button = node('button', 'Save note'); button.type = 'button';
+  const status = node('span', '', 'muted'); status.setAttribute('role', 'status');
+  button.addEventListener('click', () => saveNote(q, textarea, status));
+  editor.append(textarea, button, status);
+  box.append(editor);
+  if (!manual.length && !note) box.classList.add('empty');
+  return box;
+}
 const hasWorkflow = workflow => Boolean(workflow && ((workflow.reused_data || []).length || workflow.write_back || workflow.separate_app || workflow.patient_context || workflow.manual_steps));
 function otherItems(q, response) {
   const structured = response.answer_data?.[q.id];
@@ -506,7 +571,8 @@ function addOtherAnswers(card, q, rows, denominator) {
   card.append(heading);
   const suggestions = node('datalist');
   suggestions.id = `groups-${q.id}`;
-  for (const label of [...new Set(mappings.values())].sort()) {
+  const standardOptions = (q.options || []).filter(option => option !== otherOption(q));
+  for (const label of [...new Set([...standardOptions, ...[...mappings.values()].filter(value => !standardOptions.includes(value)).sort()])]) {
     const option = node('option'); option.value = label; suggestions.append(option);
   }
   card.append(suggestions);
@@ -520,7 +586,7 @@ function addOtherAnswers(card, q, rows, denominator) {
       }
     } else {
       input.type = 'text'; input.maxLength = 200;
-      input.placeholder = 'Group name (optional)'; input.setAttribute('list', suggestions.id);
+      input.placeholder = 'Count as / group name'; input.setAttribute('list', suggestions.id);
     }
     input.value = mappings.get(key) || '';
     input.setAttribute('aria-label', `Group for ${variant.label}`);
@@ -1047,6 +1113,7 @@ function questionChart(q, rows) {
     `${coverage.notRecorded.length} not recorded`,
   ];
   card.append(node('p', labels.filter((label, index) => index < 3 || !label.startsWith('0 ')).join(' · '), 'coverage'));
+  card.append(noteBox(q, answered));
   card.append(node('p', `Answered by: ${answered.length ? sortedVendors(answered).map(response => `${response.provider} (#${response.id})`).join(', ') : 'No providers yet'}`, 'respondents'));
   if (q.kind === 'offerings') {
     addOfferingMatrices(card, q, eligible);
@@ -1249,7 +1316,7 @@ function choiceSelected(response, term) {
   return term.labels.some(label => {
     const index = (question.options || []).indexOf(label);
     return index >= 0 && answerSelection(response, term.id).includes(String(index));
-  });
+  }) || manualCounts(question, response).some(entry => term.labels.includes(entry.group));
 }
 function coreFunctionSelected(response, functionName) {
   const offerings = response.answer_data?.clinicalCapabilities?.offerings || [];
@@ -1903,6 +1970,8 @@ function renderQuestionOverview(rows) {
     }
     const result = distribution(q, rows);
     const item = node('details', undefined, 'overview-row');
+    item.open = openOverviewRows.has(q.id);
+    item.addEventListener('toggle', () => { if (item.open) openOverviewRows.add(q.id); else openOverviewRows.delete(q.id); });
     const summary = node('summary');
     const head = node('span', undefined, 'overview-head');
     head.append(node('strong', `Q${q.number}`), node('span', q.label, 'overview-question'));
@@ -1917,6 +1986,7 @@ function renderQuestionOverview(rows) {
     item.append(summary);
     const body = node('div', undefined, 'overview-body');
     body.append(node('p', coverageNote(q, result), 'coverage'));
+    if (noteFor(q.id)) head.append(node('span', 'Note', 'chip note-chip'));
     if (q.kind === 'text') {
       const list = node('dl', undefined, 'open-answers');
       for (const response of sortedVendors(result.answered)) list.append(node('dt', productLabel(response)), node('dd', response.answers[q.id]));
@@ -1927,6 +1997,8 @@ function renderQuestionOverview(rows) {
       addPie(body, slices);
       if (result.noAnswer.length) body.append(node('p', `No answer given: ${productNames(result.noAnswer).replace(/\n/g, ', ')}`, 'finding-note'));
     } else addDistributionBars(body, result);
+    body.append(noteBox(q, result.answered));
+    if (q.kind !== 'offerings' && otherOption(q) && result.otherTexts.size) addOtherAnswers(body, q, result.answered, result.asked.length);
     body.append(questionButton(q.id, 'Open full table for this question'));
     item.append(body);
     card.append(item);
@@ -2144,6 +2216,10 @@ function findingText(spec, q, result, headline) {
   if (headline) lines.push(`${headline.count} of ${headline.total} products ${spec.caption}`);
   for (const entry of result.bars) lines.push(`- ${entry.label}: ${entry.rows.length} (${percent(entry.rows.length, result.asked.length)}%)`);
   if (result.noAnswer.length) lines.push(`- No answer: ${result.noAnswer.length}`);
+  const manual = manualCountLines(q, result.answered);
+  if (manual.length) lines.push('Grouped manually:', ...manual.map(line => `- ${line}`));
+  const note = noteFor(q.id);
+  if (note) lines.push(`Note: ${note.text}`);
   return lines.join('\n');
 }
 function copyButton(getText) {
@@ -2186,6 +2262,7 @@ function findingCard(spec, rows) {
   }
   const highlight = spec.options || spec.only || (figureSpecs[spec.measure]?.terms || []).filter(term => term.id === q.id).flatMap(term => term.labels);
   addDistributionBars(card, result, { highlight });
+  card.append(noteBox(q, result.answered));
   const footer = node('div', undefined, 'finding-footer');
   footer.append(node('span', coverageNote(q, result), 'finding-note'), copyButton(() => findingText(spec, q, result, headline)));
   card.append(footer);

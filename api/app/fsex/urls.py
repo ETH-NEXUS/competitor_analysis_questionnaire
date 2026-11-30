@@ -29,6 +29,7 @@ from core.analysis import (
     delete_submissions,
     export_csv,
     save_other_grouping,
+    save_question_note,
     save_vendor_outreach,
 )
 from core.pdf_import import import_pdf, imported_pdf
@@ -64,6 +65,7 @@ urlpatterns = [
     path("admin/analysis/app.js", analysis_js, name="questionnaire-analysis-js"),
     path("admin/analysis/export.csv", export_csv, name="questionnaire-analysis-csv"),
     path("admin/analysis/group/", save_other_grouping, name="questionnaire-analysis-group"),
+    path("admin/analysis/notes/", save_question_note, name="questionnaire-analysis-notes"),
     path("admin/analysis/vendors/", save_vendor_outreach, name="questionnaire-analysis-vendors"),
     path("admin/analysis/delete/", delete_submissions, name="questionnaire-analysis-delete"),
     path("admin/analysis/import-pdf/", import_pdf, name="questionnaire-analysis-import-pdf"),
