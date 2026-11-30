@@ -32,8 +32,6 @@ function markSubmissionsSeen() {
   try { localStorage.setItem(submissionsSeenKey, String(lastSeenSubmissionId)); } catch { /* Keep the count for this page. */ }
   updateSubmissionBadge();
 }
-const exportLink = document.getElementById('export');
-const exportUrl = exportLink.href;
 const groupingUrl = document.getElementById('grouping-url').dataset.url;
 const deleteUrl = document.getElementById('delete-url').dataset.url;
 const vendorUrl = document.getElementById('vendor-url').dataset.url;
@@ -2094,11 +2092,11 @@ const findingDimensions = [
     { question: 'term', title: 'Initial contract term', options: ['>3–5 years', '>5 years'], caption: 'start with a contract term of more than 3 years' },
     { question: 'exitCosts', title: 'Termination and switching costs', options: ['No specific termination/exit fees'], caption: 'report no specific exit fees' },
   ] },
-  { id: 'security', title: 'Security', backup: true, question: 'Which security controls and certifications are in place?', findings: [
+  { id: 'security', title: 'Security', question: 'Which security controls and certifications are in place?', findings: [
     { question: 'security', title: 'Security capabilities', options: ['Multi-factor authentication (MFA)'], caption: 'support multi-factor authentication' },
     { question: 'certifications', title: 'Certifications and conformity', measure: 'iso27001', caption: 'hold ISO/IEC 27001' },
   ] },
-  { id: 'ai', title: 'AI', backup: true, question: 'Where is AI already used, mainly for documentation?', findings: [
+  { id: 'ai', title: 'AI', question: 'Where is AI already used, mainly for documentation?', findings: [
     { question: 'documentationMethods', title: 'Documentation burden reduction', options: ['Ambient AI documentation'], caption: 'offer ambient AI documentation', also: [{ options: ['Speech-to-text'], caption: 'offer speech-to-text' }, { options: ['Automated extraction/structuring of clinical information'], caption: 'offer automated extraction / structuring' }] },
     { aiMentions: true, title: 'AI mentioned in free-text answers' },
   ] },
@@ -2232,23 +2230,23 @@ function render() {
   addSummaryMetric(summary, productGroups(rows).length, 'products', 'Company + solution name');
   addSummaryMetric(summary, rows.length, mode.value === 'latest_product' ? 'latest product submissions' : 'submissions including repeats', 'Current filters');
   addSummaryMetric(summary, records.length, 'reported offerings', `${productNames.size} grouped product names`);
-  const url = new URL(exportUrl);
-  if (provider.value) url.searchParams.set('provider', provider.value);
-  if (scope.value) url.searchParams.set('scope', scope.value);
-  if (mode.value === 'latest_product') url.searchParams.set('mode', 'latest_product');
-  exportLink.href = url.href;
   charts.replaceChildren(); providers.replaceChildren();
   renderPresentation(data.responses);
   renderProductComparison(productGroups(data.responses).map(group => group.rows[0]));
   renderOutreach();
   renderSubmissions();
   updateSubmissionBadge();
+  // All questions at a glance has no filter bar: it always uses the latest submission per product.
+  const productRows = productGroups(data.responses).map(group => group.rows[0]);
+  if (!productRows.length) charts.append(node('p', 'No submissions use the current questionnaire version yet. Earlier test submissions are available in the Submissions tab.', 'empty'));
+  else renderQuestionTables(productRows);
   if (!rows.length) {
-    const message = data.responses.length ? 'No responses match these filters.' : 'No submissions use the current questionnaire version yet. Earlier test submissions are available in the Submissions tab.';
-    charts.append(node('p', message, 'empty'));
-    providers.append(node('p', message, 'empty'));
+    providers.append(node('p', data.responses.length ? 'No responses match these filters.' : 'No submissions use the current questionnaire version yet. Earlier test submissions are available in the Submissions tab.', 'empty'));
     return;
   }
+  renderProviderAnswers(rows);
+}
+function renderQuestionTables(rows) {
   charts.append(renderQuestionOverview(rows));
   const sections = new Map();
   for (const q of data.questions) {
@@ -2273,6 +2271,8 @@ function render() {
     for (const q of questions) section.append(questionChart(q, rows));
     charts.append(section);
   }
+}
+function renderProviderAnswers(rows) {
   for (const r of rows) {
     const card = node('details', undefined, 'card');
     card.append(node('summary', `${r.provider}${r.solution ? ' / ' + r.solution : ''} — response #${r.id}`));
@@ -2293,7 +2293,8 @@ function render() {
 provider.addEventListener('change', render); scope.addEventListener('change', render); mode.addEventListener('change', render);
 function setActiveTab(id) {
   activeTab = id;
-  document.getElementById('detail-controls').hidden = id === 'presentation' || id === 'outreach' || id === 'products';
+  document.getElementById('detail-controls').hidden = id !== 'providers';
+  document.getElementById('submission-actions').hidden = id !== 'submissions';
   for (const name of ['presentation', 'outreach', 'products', 'charts', 'providers', 'submissions']) {
     document.getElementById(name).hidden = name !== activeTab;
     document.getElementById(`${name}-tab`).setAttribute('aria-pressed', String(name === activeTab));

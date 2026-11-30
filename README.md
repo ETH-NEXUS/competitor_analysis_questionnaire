@@ -55,14 +55,14 @@ restricted to active superusers. Respondents do not need an account.
 
 | Area | What it covers |
 | --- | --- |
-| Findings | The questionnaire findings for the presentation, grouped by hosting, interfaces, data and openness (security and AI as backup). Each finding shows a headline figure, the full answer distribution, the products behind every bar, coverage (asked / answered / no answer) and a link to its question. **Copy numbers** copies the figures as text. The earlier slide-by-slide figure tables remain at the bottom. |
+| Findings | The questionnaire findings for the presentation, grouped by hosting, interfaces, data and openness plus security and AI. Each finding shows a headline figure, the full answer distribution, the products behind every bar, coverage (asked / answered / no answer) and a link to its question. **Copy numbers** copies the figures as text. The earlier slide-by-slide figure tables remain at the bottom. |
 | Vendor outreach | Vendor names, categories, contact emails, invitations, reminders and declines. Emails appear beneath vendor names. Marking an invitation as sent asks who sent it and records the date/time; both can be changed in **Edit details**. Unmatched questionnaires stay below the list: search existing vendors (including approximate names) and link directly, or choose **Add vendor as new entry**. |
 | Product comparison | **Which vendors cover a module?** Pick a functional area or specialty (including areas vendors added themselves) to see the vendors and offerings that cover it, plus a module × vendor grid. Uses the latest submission per product. **Clean up module and product names** groups differently written areas and products. |
 | All questions at a glance | One row per question with answered / asked counts and the most common answers; open a row for the full distribution, product names and the wording of “Other” answers. The full per-question tables follow below. Q1 uses an access scale; additional “Other” answers can be grouped or assigned to a category. |
-| Providers | Read the questions and answers for individual providers and solutions. |
+| Providers | Read the questions and answers for individual providers and solutions, with provider, scope and response-view filters. |
 | Submissions | View responses from every questionnaire version, download imported original PDFs and delete selected submissions after confirmation. The Django admin table also provides submission filters. |
 | PDF import and corrections | Preview a vendor's questionnaire PDF, check identity and categories, then select any questions to add or correct from separate replies. Several corrections can be saved together; the original PDF is retained. **Keep original answer** removes a correction. |
-| CSV export | **Export CSV** beside the PDF upload downloads the latest submission per product. The export in the filter bar downloads the filtered data. One row per submission, one column per question. |
+| CSV export | **Export CSV** on the Submissions tab (beside the PDF upload) downloads the latest submission per product: one row per product, one column per question. |
 
 **Analysis logic**
 

@@ -40,7 +40,7 @@ function run(data, fetch) {
   elements.set('analysis-data', new Element('script'));
   elements.get('analysis-data').textContent = JSON.stringify(data);
   elements.get('mode').value = 'latest_product';
-  elements.get('export').href = 'http://localhost/admin/analysis/export/';
+  elements.get('export-all').href = 'http://localhost/admin/analysis/export/?mode=latest_product';
   const document = {
     getElementById: id => { assert.ok(elements.has(id), `Unknown element ${id}`); return elements.get(id); },
     querySelector: selector => { assert.equal(selector, '#grouping-security input[name=csrfmiddlewaretoken]'); return { value: 'csrf-test' }; },
@@ -132,7 +132,7 @@ const viewRows = [
 const viewQuestions = questions.map(q => q.id === 'deployment' ? { ...q, options: ['Customer on-premise', 'Private cloud', 'Public cloud', 'Vendor-hosted/SaaS', 'Hybrid deployment', 'Other'] } : q);
 const viewPage = run({ ...fixture, questions: viewQuestions, responses: viewRows, submissions: viewRows });
 const findings = viewPage.get('presentation');
-for (const title of ['Hosting', 'Interfaces', 'Data', 'Openness', 'Security · backup', 'AI · backup', 'Detailed figure tables'])
+for (const title of ['Hosting', 'Interfaces', 'Data', 'Openness', 'Security', 'AI', 'Detailed figure tables'])
   assert.ok(findings.textContent.includes(title), `Findings show ${title}`);
 assert.ok(findings.textContent.includes('2 products · 2 vendors'), 'Findings count every current product');
 assert.ok(findings.textContent.includes('1 / 2 products offer at least one cloud option'), 'Hosting headline uses the existing figure logic');
