@@ -754,7 +754,7 @@ function variantsFor(records, field) {
 function renderProductComparison(rows) {
   products.replaceChildren();
   const card = node('article', undefined, 'card');
-  card.append(node('h2', 'Products and modules by specialty and function'));
+  card.append(node('h2', 'All reported offerings in detail'));
   const records = clinicalRecords(rows);
   if (!records.length) {
     card.append(node('p', 'No products or modules reported for these filters.', 'empty'));
@@ -846,7 +846,7 @@ function renderProductComparison(rows) {
   addCanonicalEditor(card, 'clinicalFunction', 'Group additional functional areas', variantsFor(records, 'otherFunctions'), functionOptions);
   addCanonicalEditor(card, 'clinicalSpecialty', 'Group additional specialties', variantsFor(records, 'otherSpecialties'), specialtyOptions.filter(value => !value.startsWith('Other')));
   addCanonicalEditor(card, 'clinicalProduct', 'Merge names for the same product', variantsFor(records.map(record => ({ raw: [`${record.developer} — ${record.name}`] })), 'raw'), []);
-  products.append(card);
+  products.append(renderModuleFinder(records, productName), card);
 }
 const scopedQuestions = {
   thirdPartyIntegration: ['A'], developerIndependence: ['A'], developerResources: ['A'], thirdPartyApproval: ['A'],
@@ -1759,21 +1759,20 @@ function participationSection(groups) {
   return section;
 }
 function renderPresentation(rows) {
-  presentation.replaceChildren();
+  presentation.replaceChildren(...renderFindings(rows));
+  // The earlier slide-by-slide figure tables stay available for checking numbers.
   const groups = productGroups(rows);
-  const intro = node('div', undefined, 'presentation-intro');
-  intro.append(node('h2', 'Figures for the product assessment presentation'));
-  intro.append(node('p', 'Slide numbers match the assessment deck. Each product is counted separately, including several products from one vendor. Products are identified by company and solution name, using the latest submission for each pair. Percentages show the share of eligible products reporting a capability. Missing answers remain visible and are not interpreted as No.'));
-  intro.append(node('p', 'These figures use the latest current-version response per product. Filters in the detailed analysis tabs do not change them. Outreach participation remains per vendor.'));
-  if (!groups.length) intro.append(node('p', 'No current-version submissions are available yet. Figures will appear as products are submitted.'));
-  presentation.append(intro, participationSection(vendorGroups(rows)));
+  const previous = node('details', undefined, 'presentation-section previous-figures');
+  previous.append(node('summary', 'Detailed figure tables (earlier slide layout)'));
+  previous.append(node('p', 'The same calculations as before, listed per slide of the earlier deck. Percentages show the share of eligible products reporting a capability.', 'muted'));
   for (const definition of presentationSections) {
     const section = node('section', undefined, 'presentation-section');
     section.append(node('h2', 'Slide ' + definition.slide + ' · ' + definition.title));
     if (definition.note) section.append(node('p', definition.note, 'muted'));
     section.append(figureTable(definition.keys.map(key => figureRow(key, groups))));
-    presentation.append(section);
+    previous.append(section);
   }
+  presentation.append(previous);
 }
 function renderSubmissions() {
   submissions.replaceChildren();
@@ -1831,6 +1830,466 @@ function renderSubmissions() {
   }
   table.append(body); scroll.append(table); card.append(scroll); submissions.append(card); updateControls();
 }
+// ---------------------------------------------------------------------------
+// Shared answer distribution helpers (Question overview, Findings).
+// Read-only: these functions only derive counts from data already on the page.
+// ---------------------------------------------------------------------------
+const productLabel = response => `${response.solution || 'Unnamed product'} (${response.provider || 'Unnamed provider'})`;
+const percent = (count, total) => total ? Math.round(count / total * 100) : 0;
+function answerLabels(q, response) {
+  const labels = [];
+  const add = label => { if (label && !labels.includes(label)) labels.push(label); };
+  if (q.kind === 'offerings') {
+    for (const record of clinicalRecords([response])) {
+      record.functions.forEach(add);
+      record.specialties.filter(label => label !== 'Across specialties').forEach(add);
+      labels.splice(0, labels.length, ...labels.filter(label => !/^not (answered|specified)$/i.test(label)));
+    }
+    return labels;
+  }
+  if (q.kind === 'capabilities' || q.kind === 'costs') {
+    for (const label of (q.options || []).filter(option => option !== otherOption(q))) {
+      const line = (response.answers[q.id] || '').split('\n').find(value => value.startsWith(label + ': '));
+      if (line) add(`${label} → ${line.slice(label.length + 2).split(';')[0].trim()}`);
+    }
+    return labels;
+  }
+  const other = otherOption(q);
+  const grouped = groupingMap(q.id);
+  let otherChosen = false;
+  const selected = answerSelection(response, q.id);
+  if (selected.length) {
+    for (const index of selected) {
+      const label = q.options?.[Number(index)];
+      if (label === other) otherChosen = true; else add(label);
+    }
+  } else {
+    const byLength = [...(q.options || [])].sort((a, b) => b.length - a.length);
+    for (const line of (response.answers[q.id] || '').split('\n')) {
+      const label = byLength.find(option => line === option || line.startsWith(option + ': '));
+      if (label === other) otherChosen = true; else add(label);
+      if (q.kind === 'single' && label) break;
+    }
+  }
+  const items = otherItems(q, response);
+  for (const item of items) {
+    const group = grouped.get(normalizeOther(item));
+    add(group && (q.options || []).includes(group) ? group : group ? `Other: ${group}` : 'Other');
+  }
+  if (otherChosen && !items.length) add('Other');
+  if (!labels.length && (response.answers[q.id] || '').trim() && q.kind !== 'text') add('Other / earlier wording');
+  return labels;
+}
+function distribution(q, rows) {
+  const coverage = coverageFor(q, rows);
+  const asked = [...coverage.answered, ...coverage.unanswered, ...coverage.notRecorded];
+  const notAsked = rows.filter(response => !asked.includes(response));
+  const bars = new Map();
+  const ordered = q.kind === 'offerings'
+    ? [...(q.options || []), ...(data.clinical_specialties || [])].filter(label => !/^Other\b/i.test(label))
+    : q.kind === 'capabilities' || q.kind === 'costs' || q.kind === 'text' ? [] : (q.options || []).filter(label => label !== otherOption(q));
+  ordered.forEach(label => bars.set(label, []));
+  if (q.kind !== 'text') {
+    for (const response of coverage.answered)
+      for (const label of answerLabels(q, response)) {
+        if (!bars.has(label)) bars.set(label, []);
+        bars.get(label).push(response);
+      }
+  }
+  let entries = [...bars.entries()].map(([label, voters]) => ({ label, rows: voters }));
+  if (q.kind === 'offerings' || q.kind === 'capabilities' || q.kind === 'costs') entries = entries.filter(entry => entry.rows.length || ordered.includes(entry.label));
+  if (q.kind === 'offerings') entries.sort((a, b) => b.rows.length - a.rows.length);
+  return {
+    asked, answered: coverage.answered, noAnswer: [...coverage.unanswered, ...coverage.notRecorded],
+    notAsked, bars: entries,
+  };
+}
+function productNames(rows) { return rows.length ? sortedVendors(rows).map(productLabel).join('\n') : 'None'; }
+function addDistributionBars(parent, result, { showNoAnswer = true, highlight = [] } = {}) {
+  const total = result.asked.length;
+  const list = node('div', undefined, 'finding-bars');
+  for (const entry of result.bars) {
+    const row = node('div', undefined, 'bar-row' + (highlight.includes(entry.label) ? ' highlighted' : '') + (entry.rows.length ? '' : ' zero'));
+    const button = node('button', undefined, 'bar'); button.type = 'button';
+    const heading = node('span', undefined, 'bar-heading');
+    heading.append(node('span', entry.label, 'bar-label'), node('span', `${entry.rows.length} (${percent(entry.rows.length, total)}%)`, 'bar-count'));
+    const track = node('span', undefined, 'bar-track'); const fill = node('span', undefined, 'bar-fill');
+    fill.style.width = `${total ? entry.rows.length / total * 100 : 0}%`; track.append(fill);
+    button.append(heading, track);
+    button.setAttribute('aria-label', `${entry.label}: ${entry.rows.length} of ${total} products. ${productNames(entry.rows).replace(/\n/g, ', ')}`);
+    button.addEventListener('click', () => row.classList.toggle('open'));
+    row.append(button, node('div', productNames(entry.rows), 'voters'));
+    list.append(row);
+  }
+  if (showNoAnswer && result.noAnswer.length) {
+    const row = node('div', undefined, 'bar-row no-answer');
+    const button = node('button', undefined, 'bar'); button.type = 'button';
+    const heading = node('span', undefined, 'bar-heading');
+    heading.append(node('span', 'No answer given', 'bar-label'), node('span', `${result.noAnswer.length} (${percent(result.noAnswer.length, total)}%)`, 'bar-count'));
+    const track = node('span', undefined, 'bar-track'); const fill = node('span', undefined, 'bar-fill');
+    fill.style.width = `${total ? result.noAnswer.length / total * 100 : 0}%`; track.append(fill);
+    button.append(heading, track);
+    button.addEventListener('click', () => row.classList.toggle('open'));
+    row.append(button, node('div', productNames(result.noAnswer), 'voters'));
+    list.append(row);
+  }
+  parent.append(list);
+}
+function coverageNote(q, result) {
+  const parts = [`${result.asked.length} products asked`, `${result.answered.length} answered`];
+  if (result.noAnswer.length) parts.push(`${result.noAnswer.length} no answer`);
+  if (result.notAsked.length) parts.push(`${result.notAsked.length} not asked${scopedQuestions[q.id] ? ` (only shown to category ${scopedQuestions[q.id].join('/')})` : ''}`);
+  return parts.join(' · ');
+}
+function questionButton(questionId, text) {
+  const question = questionById.get(questionId);
+  const button = node('button', text || (question ? `Q${question.number}` : questionId), 'link-button');
+  button.type = 'button';
+  if (question) button.setAttribute('aria-label', `Open question ${question.number} in Question tables: ${question.label}`);
+  button.addEventListener('click', () => showQuestion(questionId));
+  return button;
+}
+
+// ---------------------------------------------------------------------------
+// Question tables: one overview row per question, linked to the full tables.
+// ---------------------------------------------------------------------------
+function renderQuestionOverview(rows) {
+  const card = node('article', undefined, 'card question-overview');
+  card.append(node('h2', 'All questions at a glance'));
+  card.append(node('p', `Each row shows how the ${rows.length} products in the current filter answered. Percentages are shares of the products that were asked the question. Open a row to see which products gave each answer, or jump to the full table below.`, 'muted'));
+  const controls = node('div', undefined, 'overview-controls');
+  const expand = node('button', 'Open all'); expand.type = 'button';
+  const collapse = node('button', 'Close all'); collapse.type = 'button';
+  expand.addEventListener('click', () => card.querySelectorAll('details.overview-row').forEach(item => { item.open = true; }));
+  collapse.addEventListener('click', () => card.querySelectorAll('details.overview-row').forEach(item => { item.open = false; }));
+  controls.append(expand, collapse); card.append(controls);
+  let currentSection = '';
+  for (const q of data.questions) {
+    if (q.legacy) continue;
+    const section = q.title.match(/^\d+\.\d+/)?.[0] || 'Other';
+    if (section !== currentSection) {
+      card.append(node('h3', `${section} ${sectionNames[section] || ''}`, 'overview-section'));
+      currentSection = section;
+    }
+    const result = distribution(q, rows);
+    const item = node('details', undefined, 'overview-row');
+    const summary = node('summary');
+    const head = node('span', undefined, 'overview-head');
+    head.append(node('strong', `Q${q.number}`), node('span', q.label, 'overview-question'));
+    const top = node('span', undefined, 'overview-top');
+    if (q.kind === 'text') top.append(node('span', `${result.answered.length} written ${result.answered.length === 1 ? 'answer' : 'answers'}`, 'chip'));
+    else {
+      const ranked = [...result.bars].filter(entry => entry.rows.length).sort((a, b) => b.rows.length - a.rows.length).slice(0, 3);
+      for (const entry of ranked) top.append(node('span', `${entry.label.length > 48 ? entry.label.slice(0, 46) + '…' : entry.label} · ${entry.rows.length}`, 'chip'));
+      if (!ranked.length) top.append(node('span', 'No answers yet', 'chip muted-chip'));
+    }
+    summary.append(head, node('span', `${result.answered.length} / ${result.asked.length} answered`, 'overview-count'), top);
+    item.append(summary);
+    const body = node('div', undefined, 'overview-body');
+    body.append(node('p', coverageNote(q, result), 'coverage'));
+    if (q.kind === 'text') {
+      const list = node('dl', undefined, 'open-answers');
+      for (const response of sortedVendors(result.answered)) list.append(node('dt', productLabel(response)), node('dd', response.answers[q.id]));
+      if (result.answered.length) body.append(list);
+    } else addDistributionBars(body, result);
+    body.append(questionButton(q.id, 'Open full table for this question'));
+    item.append(body);
+    card.append(item);
+  }
+  return card;
+}
+
+// ---------------------------------------------------------------------------
+// Product comparison: which vendors cover a module or specialty?
+// ---------------------------------------------------------------------------
+let moduleQuery = '';
+function moduleRecordText(record) {
+  return [record.name, record.developer, record.description, ...record.functions, ...record.specialties, ...(record.purposes || [])].join(' ').toLowerCase();
+}
+function renderModuleFinder(records, productName) {
+  const card = node('article', undefined, 'card module-finder');
+  card.append(node('h2', 'Which vendors cover a module?'));
+  card.append(node('p', 'Pick a functional area or specialty, or type any word (for example chemotherapy). The search covers product names, descriptions, functional areas and specialties of every reported offering.', 'muted'));
+  const functionOrder = (data.questions.find(q => q.id === 'clinicalCapabilities')?.options || []).filter(label => !/^Other\b/i.test(label));
+  const specialtyOrder = (data.clinical_specialties || []).filter(label => !/^Other\b/i.test(label));
+  const modules = new Map();
+  for (const record of records)
+    for (const label of [...record.functions, ...record.specialties]) {
+      if (label === 'Across specialties' || /^not (answered|specified)$/i.test(label)) continue;
+      if (!modules.has(label)) modules.set(label, []);
+      modules.get(label).push(record);
+    }
+  const rank = label => functionOrder.includes(label) ? functionOrder.indexOf(label) : specialtyOrder.includes(label) ? 100 + specialtyOrder.indexOf(label) : 1000;
+  const moduleNames = [...new Set([...functionOrder, ...specialtyOrder, ...modules.keys()])]
+    .sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+  const vendorsFor = list => [...new Set(list.map(record => record.response.provider))].sort((a, b) => a.localeCompare(b));
+
+  const search = node('label', 'Module, specialty or keyword');
+  const input = node('input'); input.type = 'search'; input.placeholder = 'e.g. Oncology, chemotherapy, PDMS'; input.value = moduleQuery;
+  search.append(input); card.append(search);
+  const chips = node('div', undefined, 'module-chips');
+  for (const [group, names] of [['Functional areas', moduleNames.filter(label => functionOrder.includes(label))], ['Specialties', moduleNames.filter(label => specialtyOrder.includes(label))], ['Additional areas reported by vendors', moduleNames.filter(label => !functionOrder.includes(label) && !specialtyOrder.includes(label))]]) {
+    if (!names.length) continue;
+    const block = node('div', undefined, 'module-chip-group');
+    block.append(node('span', group, 'module-chip-title'));
+    for (const label of names) {
+      const count = vendorsFor(modules.get(label) || []).length;
+      const chip = node('button', `${label} · ${count}`, 'module-chip' + (count ? '' : ' zero'));
+      chip.type = 'button'; chip.dataset.module = label;
+      chip.setAttribute('aria-pressed', String(normalizeOther(moduleQuery) === normalizeOther(label)));
+      chip.addEventListener('click', () => { moduleQuery = normalizeOther(moduleQuery) === normalizeOther(label) ? '' : label; input.value = moduleQuery; update(); });
+      block.append(chip);
+    }
+    chips.append(block);
+  }
+  card.append(chips);
+  const results = node('div', undefined, 'module-results');
+  card.append(results);
+  function update() {
+    for (const chip of chips.querySelectorAll ? chips.querySelectorAll('.module-chip') : [])
+      chip.setAttribute('aria-pressed', String(normalizeOther(moduleQuery) === normalizeOther(chip.dataset.module)));
+    results.replaceChildren();
+    const query = normalizeOther(moduleQuery);
+    if (!query) {
+      results.append(node('p', `${records.length} offerings from ${vendorsFor(records).length} vendors. Select a module above to list the vendors that cover it.`, 'coverage'));
+      return;
+    }
+    const exact = moduleNames.find(label => normalizeOther(label) === query);
+    const matches = records.filter(record => exact
+      ? [...record.functions, ...record.specialties].some(label => normalizeOther(label) === query)
+      : moduleRecordText(record).includes(query));
+    const vendors = vendorsFor(matches);
+    results.append(node('p', matches.length
+      ? `${vendors.length} ${vendors.length === 1 ? 'vendor' : 'vendors'} with ${matches.length} ${matches.length === 1 ? 'offering' : 'offerings'} for “${moduleQuery.trim()}”: ${vendors.join(', ')}`
+      : `No reported offering matches “${moduleQuery.trim()}”.`, 'module-answer'));
+    if (!matches.length) return;
+    const scroll = node('div', undefined, 'matrix-scroll');
+    const table = node('table', undefined, 'answer-matrix module-table');
+    const head = node('thead'); const header = node('tr');
+    for (const title of ['Vendor', 'Product / module', 'Type', 'Why it matches', 'What it does', 'CIS relationship']) header.append(node('th', title));
+    head.append(header); table.append(head);
+    const body = node('tbody');
+    for (const record of matches.sort((a, b) => a.response.provider.localeCompare(b.response.provider) || productName(a).localeCompare(productName(b)))) {
+      const row = node('tr');
+      const vendor = node('th'); vendor.append(node('strong', record.response.provider)); vendor.append(node('small', `${record.response.solution || 'Unnamed product'} · #${record.response.id}`));
+      const reason = exact ? exact : [...record.functions, ...record.specialties].filter(label => normalizeOther(label).includes(query)).join(', ') || (normalizeOther(record.name).includes(query) ? 'Product name' : 'Description');
+      row.append(vendor,
+        node('td', productName(record) + (record.source === 'partner' ? `\nThird-party product by ${record.developer}` : '')),
+        node('td', record.kind === 'core' ? 'Core CIS' : record.kind === 'integration' ? 'Third-party integration' : 'Specialized function'),
+        node('td', reason),
+        node('td', record.description || '—'),
+        node('td', record.categoryB ? (record.cisRelationship === 'other' ? `Other: ${record.cisRelationshipOther || 'not specified'}` : (record.response.version < 14 ? previousCisRelationshipLabels : cisRelationshipLabels)[record.cisRelationship] || 'Not answered') : '—'));
+      body.append(row);
+    }
+    table.append(body); scroll.append(table); results.append(scroll);
+  }
+  input.addEventListener('input', () => { moduleQuery = input.value; update(); });
+  update();
+
+  // Module × vendor grid
+  const vendors = vendorsFor(records);
+  const grid = node('details', undefined, 'module-grid');
+  grid.open = true;
+  grid.append(node('summary', `Module coverage by vendor · ${moduleNames.filter(label => modules.has(label)).length} modules × ${vendors.length} vendors`));
+  grid.append(node('p', 'A tick means the vendor reported at least one offering in that module. Hover a tick to see the product. Click a module name to list its vendors above. Additional areas are written by vendors; use “Group additional functional areas” further down to merge spellings of the same area.', 'muted'));
+  const scroll = node('div', undefined, 'matrix-scroll');
+  const table = node('table', undefined, 'answer-matrix module-grid-table');
+  const head = node('thead'); const header = node('tr');
+  header.append(node('th', 'Module'), node('th', 'Vendors'));
+  for (const vendor of vendors) header.append(node('th', vendor, 'vendor-column'));
+  head.append(header); table.append(head);
+  const body = node('tbody');
+  let previousGroup = '';
+  for (const label of moduleNames) {
+    const group = functionOrder.includes(label) ? 'Functional areas' : specialtyOrder.includes(label) ? 'Specialties' : 'Additional areas reported by vendors';
+    if (group !== previousGroup) {
+      const divider = node('tr', undefined, 'vendor-group'); const cell = node('th', group); cell.colSpan = vendors.length + 2; divider.append(cell); body.append(divider);
+      previousGroup = group;
+    }
+    const list = modules.get(label) || [];
+    const row = node('tr');
+    const name = node('th'); const button = node('button', label, 'link-button'); button.type = 'button';
+    button.addEventListener('click', () => { moduleQuery = label; input.value = label; update(); card.scrollIntoView?.({ behavior: 'smooth', block: 'start' }); });
+    name.append(button);
+    row.append(name, node('td', String(vendorsFor(list).length), 'module-count'));
+    for (const vendor of vendors) {
+      const products = [...new Set(list.filter(record => record.response.provider === vendor).map(productName))];
+      const cell = node('td', products.length ? '✓' : '', products.length ? 'matrix-yes' : 'matrix-no');
+      if (products.length) cell.title = products.join('\n');
+      cell.setAttribute('aria-label', `${label} — ${vendor}: ${products.length ? products.join(', ') : 'not reported'}`);
+      row.append(cell);
+    }
+    body.append(row);
+  }
+  table.append(body); scroll.append(table); grid.append(scroll); card.append(grid);
+  return card;
+}
+
+// ---------------------------------------------------------------------------
+// Findings: the presentation figures, grouped by the analysis dimensions.
+// ---------------------------------------------------------------------------
+const findingDimensions = [
+  { id: 'hosting', title: 'Hosting', question: 'Where can the solutions run, and can patient data stay in Switzerland?', findings: [
+    { question: 'deployment', title: 'Deployment models offered', measure: 'cloud', caption: 'offer at least one cloud option (private, public, SaaS or hybrid)', also: [{ only: ['Customer on-premise'], caption: 'offer customer on-premise only' }] },
+    { question: 'switzerland', title: 'All patient data can stay in Switzerland', measure: 'swissResidency', caption: 'can keep all patient data, including backups, in Switzerland', also: [{ options: ['Yes, but subject to specific deployment/hosting model'], caption: 'of these only under a specific hosting model' }] },
+  ] },
+  { id: 'interfaces', title: 'Interfaces', question: 'Can other systems and apps connect without vendor-specific development?', findings: [
+    { question: 'apiAccess', title: 'Access through documented, standardized APIs', options: ['Most or all relevant data and functionality are accessible through documented, standardized interfaces/APIs'], caption: 'say most or all data and functions are reachable through documented standard APIs' },
+    { question: 'apiTypes', title: 'Documented API types', measure: 'documentedApis', caption: 'provide documented APIs', also: [{ options: ['Proprietary REST APIs'], caption: 'offer proprietary REST APIs' }, { options: ['Standards-based REST APIs (e.g. HL7 FHIR)'], caption: 'offer standards-based REST APIs' }] },
+    { question: 'standards', title: 'Interoperability standards in production', measure: 'fhirStandard', caption: 'support HL7 FHIR in production', also: [{ options: ['HL7 v2'], caption: 'support HL7 v2' }] },
+    { question: 'appIntegrationStandards', title: 'App integration standards', measure: 'smart', caption: 'support SMART on FHIR' },
+    { question: 'thirdPartyIntegration', title: 'Third-party apps in the CIS (CIS vendors)', measure: 'apiWriteBack', caption: 'allow write-back through documented APIs' },
+    { question: 'developerIndependence', title: 'Independent third-party development (CIS vendors)', measure: 'independentDevelopment', caption: 'let third parties build integrations without the vendor (some after registration)' },
+    { question: 'developerResources', title: 'Developer resources (CIS vendors)', measure: 'sandbox', caption: 'offer a sandbox / test environment' },
+    { question: 'interoperabilityTesting', title: 'Swiss interoperability testing', measure: 'testing', caption: 'took part in Swiss-relevant interoperability testing (e.g. Projectathon)' },
+  ] },
+  { id: 'data', title: 'Data', question: 'Is clinical data structured, standardized and reusable outside the product?', findings: [
+    { question: 'dataRetention', title: 'Patient data stored persistently', options: ['Yes'], caption: 'store patient/clinical data persistently' },
+    { question: 'clinicalModels', title: 'Clinical data models', options: ['Proprietary data model'], caption: 'use a proprietary data model', also: [{ options: ['HL7 FHIR resources/profiles'], caption: 'use FHIR resources/profiles' }, { options: ['openEHR archetypes/templates'], caption: 'use openEHR' }] },
+    { question: 'terminologies', title: 'Clinical terminologies', measure: 'snomed', caption: 'support SNOMED CT', also: [{ options: ['LOINC'], caption: 'support LOINC' }] },
+    { question: 'structuredTypes', title: 'Structured clinical information' },
+    { question: 'export', title: 'Complete record export', measure: 'recordExport', caption: 'can export the complete record in standardized, vendor-neutral formats' },
+    { question: 'research', title: 'Research use', measure: 'researchApi', caption: 'offer research APIs / data extraction' },
+    { question: 'secondary', title: 'Secondary-use governance', measure: 'secondaryGovernance', caption: 'offer at least one secondary-use governance function' },
+    { question: 'dataCapabilities', title: 'Data / interoperability building blocks (category C)' },
+  ] },
+  { id: 'openness', title: 'Openness', question: 'How dependent does a hospital become on the vendor?', findings: [
+    { question: 'transition', title: 'Exit and transition provisions', measure: 'exitProcess', caption: 'have a contractually defined exit / transition process', also: [{ options: ['No formal exit provisions'], caption: 'have no formal exit provisions' }] },
+    { question: 'rights', title: 'Rights to customer-built configuration and content', measure: 'reusableContent', caption: 'let the customer keep and reuse its configurations and content independently' },
+    { question: 'configuration', title: 'Customer-specific configuration', options: ['Most standard configuration can be performed independently by trained customer administrators'], caption: 'let trained customer administrators do most configuration themselves' },
+    { question: 'implementationInvolvement', title: 'Implementation involvement', options: ['Can be implemented independently by the customer using standard documentation/tools', 'Vendor/implementation-partner support is available but optional'], caption: 'can be implemented without mandatory vendor support' },
+    { question: 'roadmap', title: 'Customer influence on the roadmap', options: ['Customers participate in formal prioritisation processes', 'Customers have formal decision/voting rights over selected roadmap priorities', 'Joint development / co-development with customers'], caption: 'give customers a formal role in roadmap decisions' },
+    { question: 'term', title: 'Initial contract term', options: ['>3–5 years', '>5 years'], caption: 'start with a contract term of more than 3 years' },
+    { question: 'exitCosts', title: 'Termination and switching costs', options: ['No specific termination/exit fees'], caption: 'report no specific exit fees' },
+  ] },
+  { id: 'security', title: 'Security', backup: true, question: 'Which security controls and certifications are in place?', findings: [
+    { question: 'security', title: 'Security capabilities', options: ['Multi-factor authentication (MFA)'], caption: 'support multi-factor authentication' },
+    { question: 'certifications', title: 'Certifications and conformity', measure: 'iso27001', caption: 'hold ISO/IEC 27001' },
+  ] },
+  { id: 'ai', title: 'AI', backup: true, question: 'Where is AI already used, mainly for documentation?', findings: [
+    { question: 'documentationMethods', title: 'Documentation burden reduction', options: ['Ambient AI documentation'], caption: 'offer ambient AI documentation', also: [{ options: ['Speech-to-text'], caption: 'offer speech-to-text' }, { options: ['Automated extraction/structuring of clinical information'], caption: 'offer automated extraction / structuring' }] },
+    { aiMentions: true, title: 'AI mentioned in free-text answers' },
+  ] },
+];
+function headlineFor(spec, q, result, rows) {
+  if (spec.measure) {
+    const measured = figureResult(figureSpecs[spec.measure], productGroups(rows));
+    return { count: measured.matched.length, total: measured.eligible };
+  }
+  if (spec.options) {
+    const matched = result.answered.filter(response => answerLabels(q, response).some(label => spec.options.includes(label)));
+    return { count: matched.length, total: result.asked.length, rows: matched };
+  }
+  if (spec.only) {
+    const matched = result.answered.filter(response => { const labels = answerLabels(q, response); return labels.length && labels.every(label => spec.only.includes(label)); });
+    return { count: matched.length, total: result.asked.length, rows: matched };
+  }
+  return null;
+}
+const aiPattern = /\b(AI|KI|artificial intelligence|künstliche intelligenz|machine learning|LLM|large language model|generative|ambient|scribe|chatbot|NLP|natural language)\b/i;
+function aiMentions(rows) {
+  const found = [];
+  for (const response of rows) {
+    const snippets = [];
+    for (const q of data.questions) {
+      const text = response.answers[q.id];
+      if (!text || q.legacy) continue;
+      for (const line of String(text).split('\n')) {
+        const match = line.match(aiPattern);
+        if (!match) continue;
+        const start = Math.max(0, match.index - 90);
+        snippets.push(`Q${q.number}: ${start ? '…' : ''}${line.slice(start, match.index + 140).trim()}${match.index + 140 < line.length ? '…' : ''}`);
+      }
+    }
+    if (snippets.length) found.push({ response, snippets: [...new Set(snippets)] });
+  }
+  return found;
+}
+function findingText(spec, q, result, headline) {
+  const lines = [`${spec.title} (Q${q.number}, ${result.asked.length} products asked)`];
+  if (headline) lines.push(`${headline.count} of ${headline.total} products ${spec.caption}`);
+  for (const entry of result.bars) lines.push(`- ${entry.label}: ${entry.rows.length} (${percent(entry.rows.length, result.asked.length)}%)`);
+  if (result.noAnswer.length) lines.push(`- No answer: ${result.noAnswer.length}`);
+  return lines.join('\n');
+}
+function copyButton(getText) {
+  const button = node('button', 'Copy numbers', 'copy-button'); button.type = 'button';
+  button.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(getText()); button.textContent = 'Copied'; }
+    catch { button.textContent = 'Copy failed: select the text instead'; }
+    setTimeout(() => { button.textContent = 'Copy numbers'; }, 2000);
+  });
+  return button;
+}
+function findingCard(spec, rows) {
+  const card = node('article', undefined, 'finding-card');
+  if (spec.aiMentions) {
+    const found = aiMentions(rows);
+    card.append(node('h3', spec.title));
+    const figure = node('div', undefined, 'finding-figure');
+    figure.append(node('strong', `${found.length} / ${rows.length}`), node('span', 'products mention AI, speech recognition or language models somewhere in their answers'));
+    card.append(figure);
+    const list = node('dl', undefined, 'open-answers ai-mentions');
+    for (const item of found) list.append(node('dt', productLabel(item.response)), node('dd', item.snippets.slice(0, 4).join('\n')));
+    const details = node('details'); details.append(node('summary', 'Show the passages'), list); card.append(details);
+    card.append(node('p', 'Keyword search across all answers (AI, KI, machine learning, LLM, ambient, scribe, NLP). Check the passages before quoting them.', 'finding-note'));
+    return card;
+  }
+  const q = questionById.get(spec.question);
+  if (!q) return card;
+  const result = distribution(q, rows);
+  const headline = spec.caption ? headlineFor(spec, q, result, rows) : null;
+  const title = node('div', undefined, 'finding-title');
+  title.append(node('h3', spec.title), questionButton(q.id));
+  card.append(title);
+  if (headline) {
+    const figure = node('div', undefined, 'finding-figure');
+    figure.append(node('strong', `${headline.count} / ${headline.total}`), node('span', `products ${spec.caption}`));
+    card.append(figure);
+    for (const extra of spec.also || []) {
+      const value = headlineFor(extra, q, result, rows);
+      card.append(node('p', `${value.count} / ${value.total} ${extra.caption.startsWith('of these') ? '' : 'products '}${extra.caption}`, 'finding-also'));
+    }
+  }
+  const highlight = spec.options || spec.only || (figureSpecs[spec.measure]?.terms || []).filter(term => term.id === q.id).flatMap(term => term.labels);
+  addDistributionBars(card, result, { highlight });
+  const footer = node('div', undefined, 'finding-footer');
+  footer.append(node('span', coverageNote(q, result), 'finding-note'), copyButton(() => findingText(spec, q, result, headline)));
+  card.append(footer);
+  return card;
+}
+function renderFindings(rows) {
+  const groups = productGroups(rows);
+  const productRows = groups.map(group => group.rows[0]);
+  const vendorsCount = vendorGroups(productRows).length;
+  const latest = productRows.reduce((max, response) => response.submitted > max ? response.submitted : max, '');
+  const intro = node('div', undefined, 'presentation-intro');
+  intro.append(node('h2', 'Findings'));
+  intro.append(node('p', `Based on ${productRows.length} products from ${vendorsCount} vendors (latest current-version submission per product${latest ? `, last one on ${new Date(latest).toLocaleDateString()}` : ''}). Each product counts once. Missing answers are shown as “No answer given” and never counted as No.`));
+  intro.append(node('p', 'This page shows what the data says. The slides add what it means. Click any bar to see the products behind it, the question number to open its full table, and Copy numbers to paste the figures elsewhere.'));
+  const nav = node('nav', undefined, 'finding-nav');
+  for (const dimension of findingDimensions) {
+    const link = node('a', dimension.title + (dimension.backup ? ' (backup)' : '')); link.href = '#finding-' + dimension.id;
+    link.addEventListener('click', event => { event.preventDefault(); document.getElementById('finding-' + dimension.id)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); });
+    nav.append(link);
+  }
+  intro.append(nav);
+  const fragments = [intro];
+  if (!productRows.length) { intro.append(node('p', 'No current-version submissions are available yet.')); return fragments; }
+  fragments.push(participationSection(vendorGroups(productRows)));
+  for (const dimension of findingDimensions) {
+    const section = node(dimension.backup ? 'details' : 'section', undefined, 'finding-dimension' + (dimension.backup ? ' backup' : ''));
+    section.id = 'finding-' + dimension.id;
+    const heading = node(dimension.backup ? 'summary' : 'div', undefined, 'finding-dimension-head');
+    heading.append(node('h2', dimension.title + (dimension.backup ? ' · backup' : '')), node('p', dimension.question, 'muted'));
+    section.append(heading);
+    const grid = node('div', undefined, 'finding-grid');
+    for (const spec of dimension.findings) grid.append(findingCard(spec, productRows));
+    section.append(grid);
+    fragments.push(section);
+  }
+  return fragments;
+}
 function render() {
   const rows = filteredRows();
   const records = clinicalRecords(rows);
@@ -1862,6 +2321,7 @@ function render() {
     return;
   }
   renderProductComparison(rows);
+  charts.append(renderQuestionOverview(rows));
   const sections = new Map();
   for (const q of data.questions) {
     if (q.legacy && !rows.some(r => r.answers[q.id] !== null)) continue;

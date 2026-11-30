@@ -55,10 +55,10 @@ restricted to active superusers. Respondents do not need an account.
 
 | Area | What it covers |
 | --- | --- |
-| Presentation figures | Product-level counts, percentages, missing answers and source questions for the assessment slides. |
+| Findings | The questionnaire findings for the presentation, grouped by hosting, interfaces, data and openness (security and AI as backup). Each finding shows a headline figure, the full answer distribution, the products behind every bar, coverage (asked / answered / no answer) and a link to its question. **Copy numbers** copies the figures as text. The earlier slide-by-slide figure tables remain at the bottom. |
 | Vendor outreach | Vendor names, categories, contact emails, invitations, reminders and declines. Emails appear beneath vendor names. Marking an invitation as sent asks who sent it and records the date/time; both can be changed in **Edit details**. Unmatched questionnaires stay below the list: search existing vendors (including approximate names) and link directly, or choose **Add vendor as new entry**. |
-| Product comparison | Compare reported offerings by functional area, specialty and workflow integration. Group differently written names for the same product. |
-| Question tables | View answer distributions and provider-by-feature comparisons. Q1 uses an access scale; additional “Other” answers can be grouped or assigned to a category. |
+| Product comparison | **Which vendors cover a module?** Pick a functional area or specialty, or search any keyword (e.g. chemotherapy) across product names and descriptions, and see the vendors and offerings that match. A module × vendor grid shows coverage at a glance. The detailed offering table, filters and name grouping follow below. |
+| Question tables | **All questions at a glance**: one row per question with answered / asked counts and the most common answers; open a row for the full distribution and product names. The full per-question tables follow below. Q1 uses an access scale; additional “Other” answers can be grouped or assigned to a category. |
 | Provider answers | Read the questions and answers for individual providers and solutions. |
 | Submissions | View responses from every questionnaire version, download imported original PDFs and delete selected submissions after confirmation. The Django admin table also provides submission filters. |
 | PDF import and corrections | Preview a vendor's questionnaire PDF, check identity and categories, then select any questions to add or correct from separate replies. Several corrections can be saved together; the original PDF is retained. **Keep original answer** removes a correction. |
@@ -75,7 +75,7 @@ restricted to active superusers. Respondents do not need an account.
 - Detailed analysis and CSV default to the latest current-version response per
   product, with provider/category filters. **All submissions (including repeats)**
   remains available for reviewing history; **Submissions** includes older versions.
-- Presentation figures use the latest current-version response per product,
+- Findings use the latest current-version response per product,
   independently of detailed-analysis filters. **Outreach participation remains
   per vendor**, because invitations and declines are tracked for companies.
 - A submission matches an outreach vendor through its company/provider name or
