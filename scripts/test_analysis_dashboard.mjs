@@ -40,7 +40,7 @@ function run(data, fetch) {
   elements.set('analysis-data', new Element('script'));
   elements.get('analysis-data').textContent = JSON.stringify(data);
   elements.get('mode').value = 'latest_product';
-  elements.get('export').href = 'http://localhost/admin/analysis/export/';
+  elements.get('export-all').href = 'http://localhost/admin/analysis/export/?mode=latest_product';
   const document = {
     getElementById: id => { assert.ok(elements.has(id), `Unknown element ${id}`); return elements.get(id); },
     querySelector: selector => { assert.equal(selector, '#grouping-security input[name=csrfmiddlewaretoken]'); return { value: 'csrf-test' }; },
@@ -117,6 +117,41 @@ await failedButton.click();
 assert.equal(failedButton.disabled, false, 'A failed save can be retried');
 assert.ok(failedPage.get('outreach').textContent.includes('Organization already linked'));
 assert.ok(failedPage.get('outreach').textContent.includes('need linking'), 'Failed saves keep the unmatched questionnaire');
+
+// Findings, question overview and module finder are read-only views over the same rows.
+const viewRows = [
+  { ...response(11, 'Onco Suite'), provider: 'Onco AG', scopes: ['B'],
+    answers: { deployment: 'Customer on-premise', clinicalCapabilities: 'Specialized function' },
+    answer_data: { deployment: { selected: ['0'] }, clinicalCapabilities: { selected: [], offerings: [
+      { kind: 'function', name: 'ChemoPlan', source: 'native', description: 'Chemotherapy planning', functions: ['Medication management'], specialties: ['Oncology'] }] } } },
+  { ...response(12, 'Hospital CIS'), provider: 'CIS AG', scopes: ['A'],
+    answers: { deployment: 'Private cloud\nCustomer on-premise', clinicalCapabilities: 'Core' },
+    answer_data: { deployment: { selected: ['1', '0'] }, clinicalCapabilities: { selected: [], offerings: [
+      { kind: 'core', name: 'CIS Core', source: 'native', functions: ['Clinical documentation'], specialties: [], all_specialties: true }] } } },
+];
+const viewQuestions = questions.map(q => q.id === 'deployment' ? { ...q, options: ['Customer on-premise', 'Private cloud', 'Public cloud', 'Vendor-hosted/SaaS', 'Hybrid deployment', 'Other'] } : q);
+const viewPage = run({ ...fixture, questions: viewQuestions, responses: viewRows, submissions: viewRows });
+const findings = viewPage.get('presentation');
+for (const title of ['Hosting', 'Interfaces', 'Data', 'Openness', 'Security', 'AI', 'Detailed figure tables'])
+  assert.ok(findings.textContent.includes(title), `Findings show ${title}`);
+assert.ok(findings.textContent.includes('2 products · 2 vendors'), 'Findings count every current product');
+assert.ok(findings.textContent.includes('1 / 2 products offer at least one cloud option'), 'Hosting headline uses the existing figure logic');
+assert.ok(findings.textContent.includes('1 / 2 products offer customer on-premise only'));
+const overview = descendants(viewPage.get('charts'), element => element.className === 'card question-overview')[0];
+assert.ok(overview, 'Question tables start with the overview');
+assert.equal(descendants(overview, element => element.className === 'overview-row').length, viewQuestions.filter(q => !q.legacy).length, 'Every question has an overview row');
+assert.ok(viewPage.get('charts').textContent.includes('Customer on-premise · 2'), 'Overview shows answer counts');
+const otherRow = { ...viewRows[0], id: 13, solution: 'Other Suite', answers: { ...viewRows[0].answers, deployment: 'Other: Sovereign Swiss cloud' }, answer_data: { ...viewRows[0].answer_data, deployment: { selected: ['5'], other_items: ['Sovereign Swiss cloud'] } } };
+const otherPage = run({ ...fixture, questions: viewQuestions, responses: [otherRow], submissions: [otherRow] });
+assert.ok(otherPage.get('charts').textContent.includes('“Sovereign Swiss cloud”'), 'Other answers show their own wording');
+const finder = descendants(viewPage.get('products'), element => element.className === 'card module-finder')[0];
+assert.ok(finder, 'Product comparison starts with the module finder');
+const oncologyChip = descendants(finder, element => element.dataset?.module === 'Oncology')[0];
+await oncologyChip.click();
+assert.ok(finder.textContent.includes('for “Oncology”: Onco AG'), 'Specialty chips list the covering vendors');
+assert.ok(viewPage.get('products').textContent.includes('Clean up module and product names'), 'Name grouping stays available');
+for (const row of viewRows) assert.ok(viewPage.get('submissions').textContent.includes(`${row.provider} · #${row.id}`), 'Submissions stay visible');
+console.log('Findings, question overview and module finder passed');
 if (process.argv[2]) {
   const html = readFileSync(process.argv[2], 'utf8');
   const data = JSON.parse(html.match(/<script id="analysis-data" type="application\/json">(.*?)<\/script>/s)[1]);

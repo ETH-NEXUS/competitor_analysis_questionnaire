@@ -189,7 +189,7 @@ class AnalysisTests(TestCase):
         self.assertEqual(
             payload["invitations"], [{"id": VendorInvitation.objects.get().pk, "provider": "Declined Vendor", "category": "", "match_name": "", "linked_names": [], "invitation_sent": False, "contact_email": "", "invitation_sent_by": "", "invitation_sent_at": None, "reminder_sent": False, "declined": True, "notes": ""}]
         )
-        self.assertContains(response, "Presentation figures")
+        self.assertContains(response, ">Findings<")
         user = get_user_model().objects.create_superuser(
             username="invitation-admin", email="invitation-admin@example.com", password=None
         )
