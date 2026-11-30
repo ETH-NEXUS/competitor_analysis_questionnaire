@@ -35,6 +35,8 @@ function markSubmissionsSeen() {
 const groupingUrl = document.getElementById('grouping-url').dataset.url;
 const deleteUrl = document.getElementById('delete-url').dataset.url;
 const vendorUrl = document.getElementById('vendor-url').dataset.url;
+const openOverviewRows = new Set();
+const openFindingSections = new Set();
 const csrfToken = document.querySelector('#grouping-security input[name=csrfmiddlewaretoken]').value;
 const productFilters = { function: '', specialty: '', source: '' };
 const openEditors = new Set();
@@ -445,6 +447,38 @@ function addGroup(groups, label, response) {
 const normalizeOther = value => value.trim().replace(/\s+/g, ' ').toLowerCase();
 const otherOption = q => q.id === 'certifications' ? undefined : (q.options || []).find(label => /^Other(?:\b|\s*\()/i.test(label));
 const groupingMap = id => new Map(data.other_groupings.filter(item => item.question_id === id).map(item => [item.answer, item.group]));
+// An Other answer moved to notes is only a specification: shown with the question, never counted.
+const NOTE_GROUP = '__note__';
+// Other answers that were manually counted as one of the question's standard options.
+function manualCounts(q, response) {
+  const grouped = groupingMap(q.id);
+  const standard = (q.options || []).filter(option => option !== otherOption(q));
+  return otherItems(q, response)
+    .map(item => ({ item, group: grouped.get(normalizeOther(item)) }))
+    .filter(entry => entry.group && standard.includes(entry.group));
+}
+function noteLines(q, rows) {
+  const grouped = groupingMap(q.id);
+  return sortedVendors(rows).flatMap(response => otherItems(q, response)
+    .filter(item => grouped.get(normalizeOther(item)) === NOTE_GROUP)
+    .map(item => `${productLabel(response)}: “${item}”`));
+}
+function manualCountLines(q, rows) {
+  return sortedVendors(rows).flatMap(response => manualCounts(q, response)
+    .map(entry => `${productLabel(response)}: Other “${entry.item}” → ${entry.group}`));
+}
+// Shown with the question: the original wording of Other answers counted as a standard answer.
+function groupedOtherNote(q, rows) {
+  const notes = noteLines(q, rows);
+  const grouped = manualCountLines(q, rows);
+  if (!notes.length && !grouped.length) return null;
+  const box = node('div', undefined, 'question-note');
+  box.append(node('strong', 'Notes'));
+  const list = node('ul', undefined, 'manual-counts');
+  for (const line of [...notes, ...grouped]) list.append(node('li', line));
+  box.append(list);
+  return box;
+}
 const hasWorkflow = workflow => Boolean(workflow && ((workflow.reused_data || []).length || workflow.write_back || workflow.separate_app || workflow.patient_context || workflow.manual_steps));
 function otherItems(q, response) {
   const structured = response.answer_data?.[q.id];
@@ -463,6 +497,34 @@ function otherItems(q, response) {
     if (q.kind === 'capabilities' && line.startsWith('Other: ')) return [line.slice(7).trim()];
     return [];
   }).filter(Boolean);
+}
+// One row control for an Other answer: place it into a category, create a new one, or move it to notes.
+function groupingControl(q, answer, current, categories, { allowNew = true, allowNote = true, placeholder = 'Place into category…' } = {}) {
+  const isNote = current === NOTE_GROUP;
+  const known = [...new Set([...categories, ...(current && !isNote ? [current] : [])])];
+  const box = node('div', undefined, 'grouping-choice');
+  const select = node('select');
+  for (const [value, caption] of [['', placeholder], ...known.map(label => [label, label]), ...(allowNew ? [['__new__', 'New category…']] : [])]) {
+    const option = node('option', caption); option.value = value; select.append(option);
+  }
+  select.value = isNote ? '' : current || '';
+  select.disabled = isNote;
+  select.setAttribute('aria-label', `Category for ${answer}`);
+  const input = node('input'); input.type = 'text'; input.maxLength = 200; input.placeholder = 'New category name'; input.hidden = true;
+  input.setAttribute('aria-label', `New category for ${answer}`);
+  select.addEventListener('change', () => { input.hidden = select.value !== '__new__'; if (!input.hidden) input.focus(); });
+  box.append(select, input);
+  const status = node('span', '', 'muted'); status.setAttribute('role', 'status');
+  const save = node('button', 'Save'); save.type = 'button'; save.disabled = isNote;
+  save.addEventListener('click', () => saveGrouping(q, answer, { value: select.value === '__new__' ? input.value : select.value }, status));
+  const parts = [box, save];
+  if (allowNote) {
+    const noteButton = node('button', isNote ? 'Remove from notes' : 'Move to notes'); noteButton.type = 'button';
+    noteButton.addEventListener('click', () => saveGrouping(q, answer, { value: isNote ? '' : NOTE_GROUP }, status));
+    parts.push(noteButton);
+  }
+  parts.push(status);
+  return parts;
 }
 async function saveGrouping(q, answer, input, status) {
   const group = input.value.trim();
@@ -497,39 +559,25 @@ function addOtherAnswers(card, q, rows, denominator) {
   if (!variants.size) { card.append(node('p', 'No additional answers yet.', 'muted')); return; }
   const groups = new Map();
   for (const [key, variant] of variants) {
+    if (mappings.get(key) === NOTE_GROUP) continue;
     const label = mappings.get(key) || variant.label;
     if (!groups.has(label)) groups.set(label, []);
     groups.get(label).push(...variant.voters);
   }
-  if (q.kind !== 'single') addChart(card, groups, [...variants.values()].reduce((total, variant) => total + variant.voters.length, 0));
-  const heading = node('h4', 'Original answers and grouping');
-  card.append(heading);
-  const suggestions = node('datalist');
-  suggestions.id = `groups-${q.id}`;
-  for (const label of [...new Set(mappings.values())].sort()) {
-    const option = node('option'); option.value = label; suggestions.append(option);
-  }
-  card.append(suggestions);
+  if (q.kind !== 'single' && groups.size) addChart(card, groups, [...variants.entries()].filter(([key]) => mappings.get(key) !== NOTE_GROUP).reduce((total, [, variant]) => total + variant.voters.length, 0));
+  card.append(node('h4', 'Original answers and grouping'));
+  const standardOptions = (q.options || []).filter(option => option !== otherOption(q));
+  const customGroups = [...mappings.values()].filter(value => value !== NOTE_GROUP && !standardOptions.includes(value)).sort();
   for (const [key, variant] of variants) {
     const row = node('div', undefined, 'grouping-row');
-    const label = node('span', `${variant.label} · ${variant.voters.length} ${variant.voters.length === 1 ? 'answer' : 'answers'}`);
-    const input = q.id === 'apiAccess' ? node('select') : node('input');
-    if (q.id === 'apiAccess') {
-      for (const [value, caption] of [['', 'Place on scale…'], ...(q.options || []).filter(option => option !== otherOption(q)).map(option => [option, option])]) {
-        const option = node('option', caption); option.value = value; input.append(option);
-      }
-    } else {
-      input.type = 'text'; input.maxLength = 200;
-      input.placeholder = 'Group name (optional)'; input.setAttribute('list', suggestions.id);
-    }
-    input.value = mappings.get(key) || '';
-    input.setAttribute('aria-label', `Group for ${variant.label}`);
-    const button = node('button', 'Save grouping');
-    const status = node('span', '', 'muted'); status.setAttribute('role', 'status');
-    button.addEventListener('click', () => saveGrouping(q, variant.label, input, status));
-    row.append(label, input, button, status); card.append(row);
+    const current = mappings.get(key) || '';
+    const label = node('span', `${variant.label} · ${variant.voters.length} ${variant.voters.length === 1 ? 'answer' : 'answers'}${current === NOTE_GROUP ? ' · in notes' : ''}`);
+    const options = q.id === 'apiAccess'
+      ? { allowNew: false, placeholder: 'Place on scale…' }
+      : {};
+    row.append(label, ...groupingControl(q, variant.label, current, q.id === 'apiAccess' ? standardOptions : [...standardOptions, ...customGroups], options));
+    card.append(row);
   }
-  card.append(node('p', q.id === 'apiAccess' ? 'Place each Other answer on the access scale. Each answer contributes one count.' : 'Use the same group name for answers that mean the same thing. Leave it blank and save to remove a grouping. Counts represent answers.', 'muted'));
 }
 function clinicalRecords(rows) {
   const records = [];
@@ -553,8 +601,8 @@ function clinicalRecords(rows) {
           cisIntegration: String(entry.cis_integration || ''),
           categoryB: entry.category_b === true,
           workflow: entry.kind === 'core' || (entry.kind === 'function' && entry.category_b && (entry.cis_relationship === 'none' || entry.cis_integration === 'no')) || (entry.kind === 'integration' && response.version < 7 && !hasWorkflow(entry.workflow)) ? null : entry.workflow || null,
-          functions: [...new Set([...(entry.functions || []), ...(entry.other_functions || []).map(value => functionGroups.get(normalizeOther(value)) || value)].filter(Boolean))],
-          specialties: [...new Set([...(entry.specialties || []), ...(entry.other_specialties || []).map(value => specialtyGroups.get(normalizeOther(value)) || value), ...(entry.all_specialties ? ['Across specialties'] : [])].filter(Boolean))],
+          functions: [...new Set([...(entry.functions || []), ...(entry.other_functions || []).map(value => functionGroups.get(normalizeOther(value)) || value)].filter(value => value && value !== NOTE_GROUP))],
+          specialties: [...new Set([...(entry.specialties || []), ...(entry.other_specialties || []).map(value => specialtyGroups.get(normalizeOther(value)) || value), ...(entry.all_specialties ? ['Across specialties'] : [])].filter(value => value && value !== NOTE_GROUP))],
           otherFunctions: (entry.other_functions || []).filter(Boolean),
           otherSpecialties: (entry.other_specialties || []).filter(Boolean),
         });
@@ -712,33 +760,41 @@ function workflowCell(record, field) {
   if (field === 'reused_data') return (value || []).map(code => code === 'other' ? `Other: ${record.workflow.other_reused_data || 'not specified'}` : workflowLabels.reused_data[code] || code).join(', ') || 'Not answered';
   return workflowLabels[field][value] || 'Not answered';
 }
-function addCanonicalEditor(parent, id, title, variants, suggestions) {
+function addCanonicalEditor(parent, id, title, variants, suggestions, { allowNote = true } = {}) {
   if (!variants.size) return;
   const editor = node('details', undefined, 'catalog-editor');
   if (id === 'clinicalProduct') editor.id = 'product-match-editor';
   editor.open = openEditors.has(id);
   editor.addEventListener('toggle', () => editor.open ? openEditors.add(id) : openEditors.delete(id));
   editor.append(node('summary', title));
-  editor.append(node('p', 'Give differently worded answers the same group name. You can use an existing category name; the original answers remain unchanged.', 'muted'));
   const mappings = groupingMap(id);
-  const choices = node('datalist'); choices.id = `canonical-${id}`;
-  for (const label of [...new Set([...suggestions, ...mappings.values()])].sort()) {
-    const option = node('option'); option.value = label; choices.append(option);
-  }
-  editor.append(choices);
+  const categories = [...new Set([...suggestions, ...[...mappings.values()].filter(value => value !== NOTE_GROUP)])].sort();
   for (const [key, variant] of [...variants].sort((a, b) => a[1].label.localeCompare(b[1].label))) {
     const row = node('div', undefined, 'grouping-row');
     row.dataset.variant = key;
-    const input = node('input'); input.type = 'text'; input.maxLength = 200;
-    input.value = mappings.get(key) || ''; input.setAttribute('list', choices.id);
-    input.placeholder = 'Group name (optional)'; input.setAttribute('aria-label', `Group for ${variant.label}`);
-    const button = node('button', 'Save grouping'); button.type = 'button';
-    const status = node('span', '', 'muted'); status.setAttribute('role', 'status');
-    button.addEventListener('click', () => { openEditors.add(id); saveGrouping({ id }, variant.label, input, status); });
-    row.append(node('span', `${variant.label} · ${variant.count} ${variant.count === 1 ? 'entry' : 'entries'}`), input, button, status);
+    const current = mappings.get(key) || '';
+    row.append(node('span', `${variant.label} · ${variant.count} ${variant.count === 1 ? 'entry' : 'entries'}${current === NOTE_GROUP ? ' · in notes' : ''}`),
+      ...groupingControl({ id }, variant.label, current, categories, { allowNote, placeholder: allowNote ? 'Place into category…' : 'Merge with…' }));
+    row.querySelectorAll('button').forEach(button => button.addEventListener('click', () => openEditors.add(id)));
     editor.append(row);
   }
   parent.append(editor);
+}
+function productNotes(records, productName) {
+  const lines = [];
+  for (const [id, field, kind] of [['clinicalFunction', 'otherFunctions', 'functional area'], ['clinicalSpecialty', 'otherSpecialties', 'specialty']]) {
+    const mappings = groupingMap(id);
+    for (const record of records) for (const value of record[field]) {
+      if (mappings.get(normalizeOther(value)) === NOTE_GROUP) lines.push(`${productName(record)} (${kind}): “${value}”`);
+    }
+  }
+  if (!lines.length) return null;
+  const box = node('div', undefined, 'question-note');
+  box.append(node('strong', 'Notes'));
+  const list = node('ul', undefined, 'manual-counts');
+  for (const line of [...new Set(lines)].sort()) list.append(node('li', line));
+  box.append(list);
+  return box;
 }
 function variantsFor(records, field) {
   const variants = new Map();
@@ -768,7 +824,9 @@ function renderProductComparison(rows) {
   const specialtyOptions = data.clinical_specialties || [];
   addCanonicalEditor(card, 'clinicalFunction', 'Group additional functional areas', variantsFor(records, 'otherFunctions'), functionOptions);
   addCanonicalEditor(card, 'clinicalSpecialty', 'Group additional specialties', variantsFor(records, 'otherSpecialties'), specialtyOptions.filter(value => !value.startsWith('Other')));
-  addCanonicalEditor(card, 'clinicalProduct', 'Merge names for the same product', variantsFor(records.map(record => ({ raw: [`${record.developer} — ${record.name}`] })), 'raw'), []);
+  addCanonicalEditor(card, 'clinicalProduct', 'Merge names for the same product', variantsFor(records.map(record => ({ raw: [`${record.developer} — ${record.name}`] })), 'raw'), [], { allowNote: false });
+  const notes = productNotes(records, productName);
+  if (notes) card.insertBefore(notes, card.children[1] || null);
   products.append(renderModuleFinder(records, productName), card);
 }
 const scopedQuestions = {
@@ -898,6 +956,7 @@ function addMultiMatrix(card, q, eligible) {
     }
     for (const item of otherItems(q, response)) {
       const group = grouped.get(normalizeOther(item));
+      if (group === NOTE_GROUP) continue;
       if (group) {
         increment(group);
         if (!predefined.includes(group)) additions.add(group);
@@ -1047,6 +1106,8 @@ function questionChart(q, rows) {
     `${coverage.notRecorded.length} not recorded`,
   ];
   card.append(node('p', labels.filter((label, index) => index < 3 || !label.startsWith('0 ')).join(' · '), 'coverage'));
+  const groupedNote = groupedOtherNote(q, answered);
+  if (groupedNote) card.append(groupedNote);
   card.append(node('p', `Answered by: ${answered.length ? sortedVendors(answered).map(response => `${response.provider} (#${response.id})`).join(', ') : 'No providers yet'}`, 'respondents'));
   if (q.kind === 'offerings') {
     addOfferingMatrices(card, q, eligible);
@@ -1066,7 +1127,7 @@ function questionChart(q, rows) {
         const raw = otherItems(q, response)[0];
         const assigned = raw ? mappings.get(normalizeOther(raw)) : undefined;
         if (assigned && groups.has(assigned)) addGroup(groups, assigned, response);
-        else unplaced.push(response);
+        else if (assigned !== NOTE_GROUP) unplaced.push(response);
       }
     }
     card.append(node('p', 'Broad documented access or exchange is at the top; no documented interfaces/APIs is at the bottom. Administrators place Other answers on this scale.', 'muted'));
@@ -1108,7 +1169,7 @@ function questionChart(q, rows) {
           else {
             const key = normalizeOther(raw);
             const group = mappings.get(key);
-            addGroup(groups, group ? `Other: ${group}` : 'Other', r);
+            if (group !== NOTE_GROUP) addGroup(groups, group ? `Other: ${group}` : 'Other', r);
           }
         } else addGroup(groups, option || `Historical answer: ${text}`, r);
         continue;
@@ -1249,7 +1310,7 @@ function choiceSelected(response, term) {
   return term.labels.some(label => {
     const index = (question.options || []).indexOf(label);
     return index >= 0 && answerSelection(response, term.id).includes(String(index));
-  });
+  }) || manualCounts(question, response).some(entry => term.labels.includes(entry.group));
 }
 function coreFunctionSelected(response, functionName) {
   const offerings = response.answer_data?.clinicalCapabilities?.offerings || [];
@@ -1454,7 +1515,6 @@ function renderOutreach() {
   outreach.replaceChildren();
   const card = node('article', undefined, 'card');
   card.append(node('h2', 'Vendor outreach'));
-  card.append(node('p', 'Tick each step as it happens. Current-version questionnaire responses are linked by organization name; refresh this page to see new submissions. Link unmatched organizations to an existing vendor or add them as new entries below.', 'muted'));
   const groups = vendorGroups(data.submissions.filter(row => row.version === data.current_version));
   const categories = [{ value: '', label: 'Uncategorized' }, ...data.vendor_categories];
   const categoryLabels = new Map(categories.map(item => [item.value, item.label]));
@@ -1698,7 +1758,6 @@ function renderSubmissions() {
   submissions.replaceChildren();
   const card = node('article', undefined, 'card');
   card.append(node('h2', 'Saved submissions'));
-  card.append(node('p', 'Includes every questionnaire version. Select rows to delete them from the database.', 'muted'));
   const rows = [...data.submissions].sort((a, b) => b.id - a.id);
   if (!rows.length) {
     card.append(node('p', 'No submissions are saved.', 'empty'));
@@ -1794,9 +1853,13 @@ function answerLabels(q, response) {
   const items = otherItems(q, response);
   for (const item of items) {
     const group = grouped.get(normalizeOther(item));
+    if (group === NOTE_GROUP) continue;
     add(group && (q.options || []).includes(group) ? group : group ? `Other: ${group}` : 'Other');
   }
   if (otherChosen && !items.length) add('Other');
+  // An answer whose only Other text was moved to notes is shown in Notes, not in charts.
+  if (!labels.length && items.some(item => grouped.get(normalizeOther(item)) === NOTE_GROUP)) return labels;
+  if (!labels.length && items.length) add('Other');
   if (!labels.length && (response.answers[q.id] || '').trim() && q.kind !== 'text') add('Other / earlier wording');
   return labels;
 }
@@ -1903,6 +1966,8 @@ function renderQuestionOverview(rows) {
     }
     const result = distribution(q, rows);
     const item = node('details', undefined, 'overview-row');
+    item.open = openOverviewRows.has(q.id);
+    item.addEventListener('toggle', () => { if (item.open) openOverviewRows.add(q.id); else openOverviewRows.delete(q.id); });
     const summary = node('summary');
     const head = node('span', undefined, 'overview-head');
     head.append(node('strong', `Q${q.number}`), node('span', q.label, 'overview-question'));
@@ -1921,12 +1986,17 @@ function renderQuestionOverview(rows) {
       const list = node('dl', undefined, 'open-answers');
       for (const response of sortedVendors(result.answered)) list.append(node('dt', productLabel(response)), node('dd', response.answers[q.id]));
       if (result.answered.length) body.append(list);
+    } else if (scaleQuestions[q.id]) {
+      scaleChart(body, q, rows);
     } else if (q.kind === 'single') {
       // Single choice adds up to 100%, so a pie fits. Multi-select answers overlap and stay as bars.
       const slices = new Map(result.bars.filter(entry => entry.rows.length).map(entry => [entry.label, entry.rows]));
       addPie(body, slices);
       if (result.noAnswer.length) body.append(node('p', `No answer given: ${productNames(result.noAnswer).replace(/\n/g, ', ')}`, 'finding-note'));
     } else addDistributionBars(body, result);
+    const groupedNote = groupedOtherNote(q, result.answered);
+    if (groupedNote) body.append(groupedNote);
+    if (q.kind !== 'offerings' && otherOption(q) && result.otherTexts.size) addOtherAnswers(body, q, result.answered, result.asked.length);
     body.append(questionButton(q.id, 'Open full table for this question'));
     item.append(body);
     card.append(item);
@@ -2062,49 +2132,280 @@ function renderModuleFinder(records, productName) {
 // ---------------------------------------------------------------------------
 // Findings: the presentation figures, grouped by the analysis dimensions.
 // ---------------------------------------------------------------------------
+// Each subgroup answers one question a hospital would ask a vendor.
+const F = {
+  deployment: { question: 'deployment', title: 'Deployment models offered', measure: 'cloud', caption: 'offer at least one cloud option (private, public, SaaS or hybrid)', also: [{ only: ['Customer on-premise'], caption: 'offer customer on-premise only' }] },
+  switzerland: { question: 'switzerland', title: 'All patient data can stay in Switzerland', measure: 'swissResidency', caption: 'can keep all patient data, including backups, in Switzerland', also: [{ options: ['Yes, but subject to specific deployment/hosting model'], caption: 'of these only under a specific hosting model' }] },
+  apiAccess: { question: 'apiAccess', title: 'Access through documented, standardized APIs', options: ['Most or all relevant data and functionality are accessible through documented, standardized interfaces/APIs'], caption: 'say most or all data and functions are reachable through documented standard APIs' },
+  apiTypes: { question: 'apiTypes', title: 'Documented API types', measure: 'documentedApis', caption: 'provide documented APIs', also: [{ options: ['Proprietary REST APIs'], caption: 'offer proprietary REST APIs' }, { options: ['Standards-based REST APIs (e.g. HL7 FHIR)'], caption: 'offer standards-based REST APIs' }] },
+  standards: { question: 'standards', title: 'Interoperability standards in production', measure: 'fhirStandard', caption: 'support HL7 FHIR in production', also: [{ options: ['HL7 v2'], caption: 'support HL7 v2' }] },
+  testing: { question: 'interoperabilityTesting', title: 'Swiss interoperability testing', measure: 'testing', caption: 'took part in Swiss-relevant interoperability testing (e.g. Projectathon)' },
+  thirdParty: { question: 'thirdPartyIntegration', title: 'Third-party apps in the CIS (CIS vendors)', measure: 'apiWriteBack', caption: 'allow write-back through documented APIs' },
+  independence: { question: 'developerIndependence', title: 'Independent third-party development (CIS vendors)', measure: 'independentDevelopment', caption: 'let third parties build integrations without the vendor (some after registration)' },
+  resources: { question: 'developerResources', title: 'Developer resources (CIS vendors)', measure: 'sandbox', caption: 'offer a sandbox / test environment' },
+  appStandards: { question: 'appIntegrationStandards', title: 'App integration standards', measure: 'smart', caption: 'support SMART on FHIR' },
+  retention: { question: 'dataRetention', title: 'Patient data stored persistently', options: ['Yes'], caption: 'store patient/clinical data persistently' },
+  structuredTypes: { question: 'structuredTypes', title: 'Structured clinical information' },
+  terminologies: { question: 'terminologies', title: 'Clinical terminologies', measure: 'snomed', caption: 'support SNOMED CT', also: [{ options: ['LOINC'], caption: 'support LOINC' }] },
+  models: { question: 'clinicalModels', title: 'Clinical data models', options: ['Proprietary data model'], caption: 'use a proprietary data model', also: [{ options: ['HL7 FHIR resources/profiles'], caption: 'use FHIR resources/profiles' }, { options: ['openEHR archetypes/templates'], caption: 'use openEHR' }] },
+  reporting: { question: 'reportingMethods', title: 'Reporting and analysis access' },
+  research: { question: 'research', title: 'Research use', measure: 'researchApi', caption: 'offer research APIs / data extraction' },
+  secondary: { question: 'secondary', title: 'Secondary-use governance', measure: 'secondaryGovernance', caption: 'offer at least one secondary-use governance function' },
+  dataCapabilities: { question: 'dataCapabilities', title: 'Data / interoperability building blocks (category C)' },
+  export: { question: 'export', title: 'Complete record export', measure: 'recordExport', caption: 'can export the complete record in standardized, vendor-neutral formats' },
+  transition: { question: 'transition', title: 'Exit and transition provisions', measure: 'exitProcess', caption: 'have a contractually defined exit / transition process', also: [{ options: ['No formal exit provisions'], caption: 'have no formal exit provisions' }] },
+  rights: { question: 'rights', title: 'Rights to customer-built configuration and content', measure: 'reusableContent', caption: 'let the customer keep and reuse its configurations and content independently' },
+  exitCosts: { question: 'exitCosts', title: 'Termination and switching costs', options: ['No specific termination/exit fees'], caption: 'report no specific exit fees' },
+  term: { question: 'term', title: 'Initial contract term', options: ['>3–5 years', '>5 years'], caption: 'start with a contract term of more than 3 years' },
+  roadmap: { question: 'roadmap', title: 'Customer influence on the roadmap', options: ['Customers participate in formal prioritisation processes', 'Customers have formal decision/voting rights over selected roadmap priorities'], caption: 'give customers a formal role in roadmap prioritisation' },
+  configuration: { question: 'configuration', title: 'Customer-specific configuration', options: ['Most standard configuration can be performed independently by trained customer administrators'], caption: 'let trained customer administrators do most configuration themselves' },
+  implementation: { question: 'implementationInvolvement', title: 'Implementation involvement', options: ['Can be implemented independently by the customer using standard documentation/tools', 'Vendor/implementation-partner support is available but optional'], caption: 'can be implemented without mandatory vendor support' },
+  security: { question: 'security', title: 'Security capabilities', options: ['Multi-factor authentication (MFA)'], caption: 'support multi-factor authentication' },
+  certifications: { question: 'certifications', title: 'Certifications and conformity', measure: 'iso27001', caption: 'hold ISO/IEC 27001' },
+  documentation: { question: 'documentationMethods', title: 'Documentation burden reduction', options: ['Ambient AI documentation'], caption: 'offer ambient AI documentation', also: [{ options: ['Speech-to-text'], caption: 'offer speech-to-text' }, { options: ['Automated extraction/structuring of clinical information'], caption: 'offer automated extraction / structuring' }] },
+  aiMentions: { aiMentions: true, title: 'AI mentioned in free-text answers' },
+  thirdPartyApproval: { question: 'thirdPartyApproval', title: 'Third-party app approval (CIS vendors)' },
+  archive: { question: 'archive', title: 'Long-term document and image storage' },
+  exportDetails: { question: 'exportDetails', title: 'Export limitations and dependencies' },
+  dataExchangeHandling: { question: 'dataExchangeHandling', title: 'Exchanged data handling (category C)' },
+  dataIndependent: { question: 'dataIndependent', title: 'Data solution independent of CIS (category C)' },
+  clinicalCapabilities: { question: 'clinicalCapabilities', title: 'Clinical functional areas' },
+  patientFunctions: { question: 'patientFunctions', title: 'Patient-facing functions' },
+  languages: { question: 'languages', title: 'Patient-facing languages' },
+  aggregationMethods: { question: 'aggregationMethods', title: 'Information from several systems' },
+  writeBack: { question: 'writeBack', title: 'Patient data written back to clinical systems' },
+  patientExchange: { question: 'patientExchange', title: 'Patient solution data exchange' },
+  patientIndependent: { question: 'patientIndependent', title: 'Patient solution independent of CIS' },
+  pricing: { question: 'pricing', title: 'Licence / subscription pricing' },
+  costs: { question: 'costs', title: 'Included and additional costs' },
+  requirements: { question: 'requirements', title: 'Standard configuration without custom integration' },
+  rollout: { question: 'rollout', title: 'Rollout approaches' },
+  migration: { question: 'migration', title: 'Migration approach' },
+  goLive: { question: 'goLive', title: 'Change management and go-live services' },
+};
 const findingDimensions = [
-  { id: 'hosting', title: 'Hosting', question: 'Where can the solutions run, and can patient data stay in Switzerland?', findings: [
-    { question: 'deployment', title: 'Deployment models offered', measure: 'cloud', caption: 'offer at least one cloud option (private, public, SaaS or hybrid)', also: [{ only: ['Customer on-premise'], caption: 'offer customer on-premise only' }] },
-    { question: 'switzerland', title: 'All patient data can stay in Switzerland', measure: 'swissResidency', caption: 'can keep all patient data, including backups, in Switzerland', also: [{ options: ['Yes, but subject to specific deployment/hosting model'], caption: 'of these only under a specific hosting model' }] },
+  { id: 'products', title: 'Principal products', link: 'products' },
+  { id: 'hosting', title: 'Hosting', groups: [
+    { title: 'Where does it run, and does data stay in Switzerland?', findings: [F.deployment, F.switzerland] },
   ] },
-  { id: 'interfaces', title: 'Interfaces', question: 'Can other systems and apps connect without vendor-specific development?', findings: [
-    { question: 'apiAccess', title: 'Access through documented, standardized APIs', options: ['Most or all relevant data and functionality are accessible through documented, standardized interfaces/APIs'], caption: 'say most or all data and functions are reachable through documented standard APIs' },
-    { question: 'apiTypes', title: 'Documented API types', measure: 'documentedApis', caption: 'provide documented APIs', also: [{ options: ['Proprietary REST APIs'], caption: 'offer proprietary REST APIs' }, { options: ['Standards-based REST APIs (e.g. HL7 FHIR)'], caption: 'offer standards-based REST APIs' }] },
-    { question: 'standards', title: 'Interoperability standards in production', measure: 'fhirStandard', caption: 'support HL7 FHIR in production', also: [{ options: ['HL7 v2'], caption: 'support HL7 v2' }] },
-    { question: 'appIntegrationStandards', title: 'App integration standards', measure: 'smart', caption: 'support SMART on FHIR' },
-    { question: 'thirdPartyIntegration', title: 'Third-party apps in the CIS (CIS vendors)', measure: 'apiWriteBack', caption: 'allow write-back through documented APIs' },
-    { question: 'developerIndependence', title: 'Independent third-party development (CIS vendors)', measure: 'independentDevelopment', caption: 'let third parties build integrations without the vendor (some after registration)' },
-    { question: 'developerResources', title: 'Developer resources (CIS vendors)', measure: 'sandbox', caption: 'offer a sandbox / test environment' },
-    { question: 'interoperabilityTesting', title: 'Swiss interoperability testing', measure: 'testing', caption: 'took part in Swiss-relevant interoperability testing (e.g. Projectathon)' },
+  { id: 'interfaces', title: 'Interfaces', groups: [
+    { title: 'Can we connect at all?', findings: [F.apiAccess, F.apiTypes] },
+    { title: 'Do we speak the same language?', findings: [F.standards, F.testing] },
+    { title: 'Can others build on it?', findings: [F.thirdParty, F.independence, F.resources, F.thirdPartyApproval, F.appStandards] },
   ] },
-  { id: 'data', title: 'Data', question: 'Is clinical data structured, standardized and reusable outside the product?', findings: [
-    { question: 'dataRetention', title: 'Patient data stored persistently', options: ['Yes'], caption: 'store patient/clinical data persistently' },
-    { question: 'clinicalModels', title: 'Clinical data models', options: ['Proprietary data model'], caption: 'use a proprietary data model', also: [{ options: ['HL7 FHIR resources/profiles'], caption: 'use FHIR resources/profiles' }, { options: ['openEHR archetypes/templates'], caption: 'use openEHR' }] },
-    { question: 'terminologies', title: 'Clinical terminologies', measure: 'snomed', caption: 'support SNOMED CT', also: [{ options: ['LOINC'], caption: 'support LOINC' }] },
-    { question: 'structuredTypes', title: 'Structured clinical information' },
-    { question: 'export', title: 'Complete record export', measure: 'recordExport', caption: 'can export the complete record in standardized, vendor-neutral formats' },
-    { question: 'research', title: 'Research use', measure: 'researchApi', caption: 'offer research APIs / data extraction' },
-    { question: 'secondary', title: 'Secondary-use governance', measure: 'secondaryGovernance', caption: 'offer at least one secondary-use governance function' },
-    { question: 'dataCapabilities', title: 'Data / interoperability building blocks (category C)' },
+  { id: 'data', title: 'Data', groups: [
+    { title: 'Is the data structured and coded?', findings: [F.retention, F.structuredTypes, F.terminologies, F.models] },
+    { title: 'Can we reuse it?', findings: [F.reporting, F.research, F.secondary] },
   ] },
-  { id: 'openness', title: 'Openness', question: 'How dependent does a hospital become on the vendor?', findings: [
-    { question: 'transition', title: 'Exit and transition provisions', measure: 'exitProcess', caption: 'have a contractually defined exit / transition process', also: [{ options: ['No formal exit provisions'], caption: 'have no formal exit provisions' }] },
-    { question: 'rights', title: 'Rights to customer-built configuration and content', measure: 'reusableContent', caption: 'let the customer keep and reuse its configurations and content independently' },
-    { question: 'configuration', title: 'Customer-specific configuration', options: ['Most standard configuration can be performed independently by trained customer administrators'], caption: 'let trained customer administrators do most configuration themselves' },
-    { question: 'implementationInvolvement', title: 'Implementation involvement', options: ['Can be implemented independently by the customer using standard documentation/tools', 'Vendor/implementation-partner support is available but optional'], caption: 'can be implemented without mandatory vendor support' },
-    { question: 'roadmap', title: 'Customer influence on the roadmap', options: ['Customers participate in formal prioritisation processes', 'Customers have formal decision/voting rights over selected roadmap priorities', 'Joint development / co-development with customers'], caption: 'give customers a formal role in roadmap decisions' },
-    { question: 'term', title: 'Initial contract term', options: ['>3–5 years', '>5 years'], caption: 'start with a contract term of more than 3 years' },
-    { question: 'exitCosts', title: 'Termination and switching costs', options: ['No specific termination/exit fees'], caption: 'report no specific exit fees' },
+  { id: 'patients', title: 'Patients', groups: [
+    { title: 'What can patients do?', findings: [F.patientFunctions, F.languages] },
+    { title: 'Does patient data flow back?', findings: [F.aggregationMethods, F.writeBack, F.patientExchange] },
   ] },
-  { id: 'security', title: 'Security', question: 'Which security controls and certifications are in place?', findings: [
-    { question: 'security', title: 'Security capabilities', options: ['Multi-factor authentication (MFA)'], caption: 'support multi-factor authentication' },
-    { question: 'certifications', title: 'Certifications and conformity', measure: 'iso27001', caption: 'hold ISO/IEC 27001' },
+  { id: 'security', title: 'Security', groups: [
+    { title: 'Which controls and certifications are in place?', findings: [F.security, F.certifications] },
   ] },
-  { id: 'ai', title: 'AI', question: 'Where is AI already used, mainly for documentation?', findings: [
-    { question: 'documentationMethods', title: 'Documentation burden reduction', options: ['Ambient AI documentation'], caption: 'offer ambient AI documentation', also: [{ options: ['Speech-to-text'], caption: 'offer speech-to-text' }, { options: ['Automated extraction/structuring of clinical information'], caption: 'offer automated extraction / structuring' }] },
-    { aiMentions: true, title: 'AI mentioned in free-text answers' },
+  { id: 'costs', title: 'Licensing and costs', groups: [
+    { title: 'How is it priced, and for how long?', findings: [F.pricing, F.costs, F.term] },
+  ] },
+  { id: 'implementation', title: 'Implementation', groups: [
+    { title: 'Who implements it?', findings: [F.implementation, F.requirements] },
+    { title: 'How is it rolled out?', findings: [F.rollout, F.migration, F.goLive] },
+  ] },
+  { id: 'development', title: 'Maintenance and development', groups: [
+    { title: 'Who decides?', findings: [F.roadmap, F.configuration] },
+  ] },
+  { id: 'exit', title: 'Exit', groups: [
+    { title: 'Can we leave?', findings: [F.export, F.exportDetails, F.archive, F.transition, F.rights, F.exitCosts] },
+  ] },
+  { id: 'ai', title: 'Emerging technologies', groups: [
+    { title: 'Where is AI already used?', findings: [F.documentation, F.aiMentions] },
+  ] },
+  { id: 'alternatives', title: 'Alternative solutions', groups: [
+    { title: 'What do data platforms add?', findings: [F.dataCapabilities, F.dataExchangeHandling, F.dataIndependent] },
+    { title: 'Can patient solutions run without a specific CIS?', findings: [F.patientIndependent] },
   ] },
 ];
+// Business plan structure: market analysis points the questionnaire can answer.
+const findingChapters = [
+  { id: 'landscape', title: 'Solution landscape', dimensions: ['products', 'hosting', 'interfaces', 'data', 'patients', 'security'] },
+  { id: 'business', title: 'Business models', dimensions: ['costs', 'implementation', 'development', 'exit'] },
+  { id: 'dynamics', title: 'Market dynamics', dimensions: ['ai', 'alternatives'] },
+];
+// Shown in Product comparison instead of Findings.
+const findingsElsewhere = new Set(['clinicalCapabilities', 'specialties']);
+// Questions added to the questionnaire later still appear, in a last group.
+function findingChaptersWithRest() {
+  const byId = new Map(findingDimensions.map(dimension => [dimension.id, dimension]));
+  const chapters = findingChapters.map(chapter => ({ ...chapter, dimensions: chapter.dimensions.map(id => byId.get(id)) }));
+  const shown = new Set(findingDimensions.flatMap(dimension => (dimension.groups || []).flatMap(group => group.findings.map(spec => spec.question))));
+  const rest = data.questions.filter(q => !q.legacy && !shown.has(q.id) && !findingsElsewhere.has(q.id)).map(q => ({ question: q.id, title: q.label }));
+  if (rest.length) chapters.push({ id: 'other', title: 'Other questions', dimensions: [{ id: 'other', title: 'Not yet grouped', groups: [{ title: 'Not yet grouped', findings: rest }] }] });
+  return chapters;
+}
+
+// Scale questions: answers ordered from closed / vendor-dependent (left) to open / customer-controlled (right).
+const scaleQuestions = {
+  apiAccess: { ends: ['Closed', 'Open'], levels: [
+    ['No documented, standardized interfaces/APIs are available', 'No documented API'],
+    ['Interfaces/APIs are available only for selected data domains or specific use cases', 'Selected data / use cases only'],
+    ['A substantial range of data and functionality is accessible, but important areas are not covered', 'Broad, with important gaps'],
+    ['Most or all relevant data and functionality are accessible through documented, standardized interfaces/APIs', 'Most or all data and functions'],
+  ] },
+  developerIndependence: { ends: ['Vendor only', 'Independent'], levels: [
+    ['No', 'No'], ['Yes, after registration/approval by the vendor', 'After vendor approval'], ['Yes, independently', 'Independently'],
+  ] },
+  export: { ends: ['Locked in', 'Portable'], levels: [
+    ['Partial export only', 'Partial only'],
+    ['Export requires vendor-specific migration/conversion services', 'Needs vendor conversion'],
+    ['Yes, complete export, but partly in proprietary formats', 'Complete, partly proprietary'],
+    ['Yes, complete export in standardized/vendor-neutral formats', 'Complete, vendor-neutral'],
+  ] },
+  rights: { ends: ['Vendor', 'Customer'], levels: [
+    ['Vendor retains primary rights/control', 'Vendor keeps rights'],
+    ['Customer can use them within the solution but cannot freely reuse them elsewhere', 'Usable only inside'],
+    ['Rights are shared between customer and vendor', 'Shared'],
+    ['Customer retains rights and can export/reuse them independently of the solution', 'Customer owns and reuses'],
+  ] },
+  configuration: { ends: ['Vendor', 'Customer'], levels: [
+    ['Customer-specific adaptations generally require software development', 'Needs software development'],
+    ['Configuration generally requires vendor or implementation-partner support', 'Needs vendor / partner'],
+    ['Some configuration can be performed by the customer', 'Customer does some'],
+    ['Most standard configuration can be performed independently by trained customer administrators', 'Customer does most'],
+  ] },
+  implementationInvolvement: { ends: ['Vendor', 'Customer'], levels: [
+    ['Certified implementation partner is required', 'Certified partner required'],
+    ['Vendor-led implementation is required', 'Vendor-led'],
+    ['Vendor or implementation-partner configuration/support is normally required', 'Vendor / partner normally needed'],
+    ['Vendor/implementation-partner support is available but optional', 'Support optional'],
+    ['Can be implemented independently by the customer using standard documentation/tools', 'Customer alone'],
+  ] },
+  writeBack: { ends: ['None', 'Automatic'], levels: [
+    ['No', 'No'],
+    ['Only as documents or unstructured data', 'Only as documents'],
+    ['Partially or selected data types', 'Partially'],
+    ['Yes, after review or approval', 'After review'],
+    ['Yes, automatically', 'Automatically'],
+  ] },
+  roadmap: { ends: ['Listened to', 'Decides with'], highest: true, marker: ['Joint development / co-development with customers', 'also co-develop with customers'], levels: [
+    ['No formal customer involvement', 'No formal involvement'],
+    ['Customer feedback / feature requests', 'Feedback / requests'],
+    ['Customer advisory board / user group', 'Advisory board'],
+    ['Customers participate in formal prioritisation processes', 'Formal prioritisation'],
+    ['Customers have formal decision/voting rights over selected roadmap priorities', 'Voting rights'],
+  ] },
+};
+const scaleRamps = { 3: ['#cfe9e4', '#6fbcae', '#007d76'], 4: ['#d9efeb', '#9dd3c8', '#4fa99b', '#007d76'], 5: ['#e3f3f0', '#b4ddd5', '#7cc2b5', '#3f9d8f', '#006b65'] };
+function scaleResult(q, rows) {
+  const config = scaleQuestions[q.id];
+  const levels = config.levels.map(([label, short]) => ({ label, short, rows: [] }));
+  const other = [];
+  const marked = new Set();
+  for (const response of distribution(q, rows).answered) {
+    const labels = answerLabels(q, response);
+    if (!labels.length) continue;
+    if (config.marker && labels.includes(config.marker[0])) marked.add(response.id);
+    const indexes = labels.map(label => config.levels.findIndex(([value]) => value === label)).filter(index => index >= 0);
+    const rest = labels.filter(label => !config.levels.some(([value]) => value === label) && !(config.marker && label === config.marker[0]));
+    if (indexes.length && (config.highest || !rest.length)) levels[Math.max(...indexes)].rows.push(response);
+    else other.push(response);
+  }
+  return { config, levels, other, marked, total: levels.reduce((sum, level) => sum + level.rows.length, 0) + other.length };
+}
+const scaleColors = count => scaleRamps[count] || scaleRamps[5];
+function scaleChart(parent, q, rows) {
+  const result = scaleResult(q, rows);
+  const { config, levels, other, marked, total } = result;
+  if (!total) return;
+  const colors = scaleColors(levels.length);
+  const wrap = node('div', undefined, 'scale');
+  const ends = node('div', undefined, 'scale-ends');
+  ends.append(node('span', `← ${config.ends[0]}`), node('span', `${config.ends[1]} →`));
+  const bar = node('div', undefined, 'scale-bar');
+  const captions = node('div', undefined, 'scale-captions');
+  const tip = node('div', '', 'scale-tip'); tip.hidden = true;
+  const names = list => sortedVendors(list).map(response => productLabel(response) + (marked.has(response.id) ? ' ◆' : '')).join('\n');
+  const segment = (members, label, color, dark, isOther) => {
+    if (!members.length) return;
+    const width = `${members.length / total * 100}%`;
+    const seg = node('button', String(members.length), 'scale-seg' + (isOther ? ' other' : '')); seg.type = 'button';
+    seg.style.flex = `${members.length} 1 0`;
+    if (!isOther) { seg.style.background = color; seg.style.color = dark ? '#fff' : '#17302d'; }
+    seg.setAttribute('aria-label', `${label}: ${members.length} of ${total}. ${names(members).replace(/\n/g, ', ')}`);
+    const show = () => {
+      tip.textContent = `${label} · ${members.length}\n${names(members)}`;
+      tip.hidden = false;
+      tip.style.left = `${Math.max(0, Math.min(seg.offsetLeft, wrap.clientWidth - tip.offsetWidth))}px`;
+    };
+    const hide = () => { tip.hidden = true; };
+    seg.addEventListener('mouseenter', show); seg.addEventListener('focus', show);
+    seg.addEventListener('mouseleave', hide); seg.addEventListener('blur', hide);
+    bar.append(seg);
+    const caption = node('span', label, 'scale-caption' + (isOther ? ' other' : ''));
+    caption.style.flex = `${members.length} 1 0`;
+    captions.append(caption);
+  };
+  levels.forEach((level, index) => segment(level.rows, level.short, colors[index], index >= levels.length - 2, false));
+  segment(other, 'Other', '', false, true);
+  wrap.append(ends, bar, captions, tip);
+  if (config.marker && marked.size) wrap.append(node('p', `◆ ${marked.size} ${config.marker[1]}`, 'scale-marker'));
+  const exportButton = node('button', 'Export graph', 'copy-button'); exportButton.type = 'button';
+  exportButton.addEventListener('click', () => exportScale(q, result));
+  wrap.append(exportButton);
+  parent.append(wrap);
+}
+// Paper export: counts and answer levels only, no product names.
+function scaleSvg(q, result) {
+  const { config, levels, other, marked, total } = result;
+  const colors = scaleColors(levels.length);
+  const width = 900, x0 = 20, barWidth = width - 40, top = 54, barHeight = 40, height = 190;
+  const esc = value => String(value).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const wrapText = (text, maxChars) => {
+    const lines = []; let line = '';
+    for (const word of text.split(' ')) {
+      if (line && (line + ' ' + word).length > maxChars) { lines.push(line); line = word; } else line = line ? line + ' ' + word : word;
+    }
+    if (line) lines.push(line);
+    return lines;
+  };
+  const parts = [`<rect width="${width}" height="${height}" fill="#ffffff"/>`,
+    `<text x="${x0}" y="40" font-size="12" font-weight="600" fill="#526965" letter-spacing="0.5">← ${esc(config.ends[0].toUpperCase())}</text>`,
+    `<text x="${x0 + barWidth}" y="40" font-size="12" font-weight="600" fill="#526965" text-anchor="end" letter-spacing="0.5">${esc(config.ends[1].toUpperCase())} →</text>`];
+  const segments = [...levels.map((level, index) => ({ count: level.rows.length, label: level.short, color: colors[index], dark: index >= levels.length - 2 })),
+    { count: other.length, label: 'Other', color: '#e6ebea', dark: false }].filter(seg => seg.count);
+  let x = x0;
+  for (const seg of segments) {
+    const w = seg.count / total * barWidth;
+    parts.push(`<rect x="${(x + 1).toFixed(1)}" y="${top}" width="${Math.max(w - 2, 1).toFixed(1)}" height="${barHeight}" rx="4" fill="${seg.color}"/>`);
+    parts.push(`<text x="${(x + w / 2).toFixed(1)}" y="${top + 26}" font-size="15" font-weight="700" text-anchor="middle" fill="${seg.dark ? '#ffffff' : '#17302d'}">${seg.count}</text>`);
+    parts.push(`<line x1="${(x + 1).toFixed(1)}" x2="${(x + w - 5).toFixed(1)}" y1="${top + barHeight + 10}" y2="${top + barHeight + 10}" stroke="#17302d" stroke-width="2"/>`);
+    wrapText(seg.label, Math.max(6, Math.floor((w - 6) / 6.6))).forEach((line, index) => {
+      parts.push(`<text x="${(x + 1).toFixed(1)}" y="${top + barHeight + 26 + index * 14}" font-size="11.5" font-weight="600" fill="#17302d">${esc(line)}</text>`);
+    });
+    x += w;
+  }
+  const foot = [`n = ${total} products`];
+  if (config.marker && marked.size) foot.push(`◆ ${marked.size} ${config.marker[1]}`);
+  parts.push(`<text x="${x0}" y="${height - 12}" font-size="11" fill="#7a8f8b">${esc(foot.join(' · '))}</text>`);
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" font-family="Helvetica, Arial, sans-serif">${parts.join('')}</svg>`;
+}
+function exportScale(q, result) {
+  const svg = scaleSvg(q, result);
+  const source = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+  const download = (href, extension) => {
+    const link = document.createElement('a'); link.href = href; link.download = `Q${q.number}-${q.id}-scale.${extension}`;
+    document.body.append(link); link.click(); link.remove();
+  };
+  const image = new Image();
+  image.onload = () => {
+    try {
+      const canvas = document.createElement('canvas'); canvas.width = image.width * 2; canvas.height = image.height * 2;
+      const context = canvas.getContext('2d'); context.scale(2, 2); context.drawImage(image, 0, 0);
+      download(canvas.toDataURL('image/png'), 'png');
+    } catch { download(source, 'svg'); }
+  };
+  image.onerror = () => download(source, 'svg');
+  image.src = source;
+}
 function headlineFor(spec, q, result, rows) {
   if (spec.measure) {
     const measured = figureResult(figureSpecs[spec.measure], productGroups(rows));
@@ -2185,7 +2486,13 @@ function findingCard(spec, rows) {
     }
   }
   const highlight = spec.options || spec.only || (figureSpecs[spec.measure]?.terms || []).filter(term => term.id === q.id).flatMap(term => term.labels);
-  addDistributionBars(card, result, { highlight });
+  if (scaleQuestions[q.id]) scaleChart(card, q, rows);
+  else if (q.kind === 'text') {
+    const list = node('dl', undefined, 'open-answers');
+    for (const response of sortedVendors(result.answered)) list.append(node('dt', productLabel(response)), node('dd', response.answers[q.id]));
+    const details = node('details'); details.append(node('summary', `Show ${result.answered.length} written ${result.answered.length === 1 ? 'answer' : 'answers'}`), list);
+    card.append(details);
+  } else addDistributionBars(card, result, { highlight });
   const footer = node('div', undefined, 'finding-footer');
   footer.append(node('span', coverageNote(q, result), 'finding-note'), copyButton(() => findingText(spec, q, result, headline)));
   card.append(footer);
@@ -2199,25 +2506,60 @@ function renderFindings(rows) {
   const intro = node('div', undefined, 'finding-intro');
   intro.append(node('p', `${productRows.length} products · ${vendorsCount} vendors${latest ? ` · latest submission ${new Date(latest).toLocaleDateString()}` : ''}`, 'finding-base'));
   const nav = node('nav', undefined, 'finding-nav');
-  for (const dimension of findingDimensions) {
-    const link = node('a', dimension.title + (dimension.backup ? ' (backup)' : '')); link.href = '#finding-' + dimension.id;
-    link.addEventListener('click', event => { event.preventDefault(); document.getElementById('finding-' + dimension.id)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); });
+  const chapters = findingChaptersWithRest();
+  for (const chapter of chapters) {
+    const link = node('a', chapter.title); link.href = '#chapter-' + chapter.id;
+    link.addEventListener('click', event => { event.preventDefault(); document.getElementById('chapter-' + chapter.id)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); });
     nav.append(link);
   }
   intro.append(nav);
   const fragments = [intro];
   if (!productRows.length) { intro.append(node('p', 'No current-version submissions are available yet.')); return fragments; }
   fragments.push(participationSection(vendorGroups(productRows)));
-  for (const dimension of findingDimensions) {
-    const section = node(dimension.backup ? 'details' : 'section', undefined, 'finding-dimension' + (dimension.backup ? ' backup' : ''));
+  for (const chapter of chapters) {
+  const chapterSection = node('section', undefined, 'finding-chapter');
+  chapterSection.id = 'chapter-' + chapter.id;
+  chapterSection.append(node('h2', chapter.title, 'finding-chapter-title'));
+  fragments.push(chapterSection);
+  for (const dimension of chapter.dimensions) {
+    if (dimension.link) {
+      const row = node('div', undefined, 'finding-dimension finding-link');
+      const button = node('button', undefined, 'finding-link-button'); button.type = 'button';
+      button.append(node('h3', dimension.title), node('span', 'Open Product comparison →', 'finding-subgroup-headline'));
+      button.addEventListener('click', () => { setActiveTab(dimension.link); window.scrollTo({ top: 0, behavior: 'smooth' }); });
+      row.append(button);
+      chapterSection.append(row);
+      continue;
+    }
+    const section = node('details', undefined, 'finding-dimension');
     section.id = 'finding-' + dimension.id;
-    const heading = node(dimension.backup ? 'summary' : 'div', undefined, 'finding-dimension-head');
-    heading.append(node('h2', dimension.title + (dimension.backup ? ' · backup' : '')));
+    section.open = openFindingSections.has(section.id);
+    section.addEventListener('toggle', () => { if (section.open) openFindingSections.add(section.id); else openFindingSections.delete(section.id); });
+    const heading = node('summary', undefined, 'finding-dimension-head');
+    heading.append(node('h3', dimension.title));
     section.append(heading);
-    const grid = node('div', undefined, 'finding-grid');
-    for (const spec of dimension.findings) grid.append(findingCard(spec, productRows));
-    section.append(grid);
-    fragments.push(section);
+    dimension.groups.forEach((group, index) => {
+      const sub = node('details', undefined, 'finding-subgroup');
+      const key = `${dimension.id}-${index}`;
+      sub.open = openFindingSections.has(key);
+      const summary = node('summary');
+      summary.append(node('h3', group.title));
+      const lead = group.findings.find(spec => spec.caption && questionById.get(spec.question));
+      if (lead) {
+        const q = questionById.get(lead.question);
+        const headline = headlineFor(lead, q, distribution(q, productRows), productRows);
+        if (headline) summary.append(node('span', `${headline.count} / ${headline.total} ${lead.caption}`, 'finding-subgroup-headline'));
+      }
+      sub.append(summary);
+      const grid = node('div', undefined, 'finding-grid');
+      const fill = () => { if (!grid.children.length) for (const spec of group.findings) grid.append(findingCard(spec, productRows)); };
+      if (sub.open) fill();
+      sub.addEventListener('toggle', () => { if (sub.open) { openFindingSections.add(key); fill(); } else openFindingSections.delete(key); });
+      sub.append(grid);
+      section.append(sub);
+    });
+    chapterSection.append(section);
+  }
   }
   return fragments;
 }
