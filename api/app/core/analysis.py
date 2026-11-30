@@ -15,14 +15,13 @@ from django.utils.dateparse import parse_datetime
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_POST
 
-from .models import OtherAnswerGrouping, QuestionNote, QuestionnaireResponse, VendorInvitation
+from .models import OtherAnswerGrouping, QuestionnaireResponse, VendorInvitation
 from .questionnaire import LEGACY_QUESTION_IDS, QUESTION_COLUMNS, SCOPE_FIELDS, introduced_version, scope_codes
 from .vendor_linking import VendorLinkError, update_questionnaire_link
 
 
 MAX_OTHER_ANSWER_LENGTH = 2000
 MAX_OTHER_GROUP_LENGTH = 200
-MAX_QUESTION_NOTE_LENGTH = 5000
 CURRENT_QUESTIONNAIRE_VERSION = 14
 
 
@@ -144,7 +143,6 @@ def analysis(request):
             }
             for item in OtherAnswerGrouping.objects.all()
         ],
-        "question_notes": [_note_payload(item) for item in QuestionNote.objects.exclude(text="")],
     }
     return render(request, "core/analysis.html", {"analysis_data": data})
 
@@ -326,38 +324,6 @@ def save_other_grouping(request):
             question_id=question_id, normalized_answer=normalized
         ).delete()
     return JsonResponse({"question_id": question_id, "answer": normalized, "group": group})
-
-
-def _note_payload(item):
-    return {
-        "question_id": item.question_id,
-        "text": item.text,
-        "updated_by": item.updated_by,
-        "updated_at": item.updated_at.isoformat() if item.updated_at else None,
-    }
-
-
-@superuser_only
-@require_POST
-def save_question_note(request):
-    try:
-        payload = json.loads(request.body)
-    except (ValueError, TypeError):
-        return JsonResponse({"error": "Invalid request."}, status=400)
-    if not isinstance(payload, dict) or set(payload) != {"question_id", "text"}:
-        return JsonResponse({"error": "Invalid request."}, status=400)
-    question_id, text = payload["question_id"], payload["text"]
-    if not isinstance(question_id, str) or not isinstance(text, str):
-        return JsonResponse({"error": "Question and note must be text."}, status=400)
-    text = text.strip()
-    if question_id not in QUESTION_COLUMNS or len(text) > MAX_QUESTION_NOTE_LENGTH:
-        return JsonResponse({"error": "Invalid question or note too long."}, status=400)
-    user = getattr(request.user, "get_username", None)
-    item, _ = QuestionNote.objects.update_or_create(
-        question_id=question_id,
-        defaults={"text": text, "updated_by": user() if callable(user) else ""},
-    )
-    return JsonResponse(_note_payload(item))
 
 
 def analysis_asset(filename, content_type):

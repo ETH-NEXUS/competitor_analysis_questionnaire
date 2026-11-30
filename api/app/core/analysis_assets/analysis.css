@@ -81,12 +81,7 @@ details.finding-dimension>summary{list-style:none}details.finding-dimension>summ
 .top-actions{display:flex;align-items:flex-start;gap:12px}.top-actions .pdf-import{flex:1;margin:0}.top-actions #export-all{margin-top:0;align-self:flex-start;padding:22px 20px}.catalog-editor-card>summary{color:#006d66}@media(max-width:700px){.top-actions{flex-direction:column}}
 .module-grid-table th.vendor-column{overflow-wrap:normal;word-break:normal;min-width:34px;max-width:none;height:auto;text-align:left}
 
-/* Question notes and manual grouping */
+/* Grouped Other answers, shown with the question */
 .question-note { margin: 12px 0; padding: 10px 12px; border-left: 3px solid #c9a227; background: rgba(201, 162, 39, 0.08); border-radius: 4px; }
-.question-note.empty { padding: 4px 12px; background: none; border-left-color: transparent; }
-.question-note strong { display: block; font-size: 0.85em; margin-top: 4px; }
-.question-note .note-text { white-space: pre-wrap; margin: 4px 0; }
-.question-note .manual-counts { margin: 4px 0 8px; padding-left: 18px; }
-.question-note .note-editor summary { cursor: pointer; font-size: 0.85em; color: inherit; opacity: 0.8; }
-.question-note .note-editor textarea { display: block; width: 100%; box-sizing: border-box; margin: 6px 0; font: inherit; }
-.note-chip { background: rgba(201, 162, 39, 0.18); }
+.question-note strong { display: block; font-size: 0.85em; }
+.question-note .manual-counts { margin: 4px 0 0; padding-left: 18px; }
