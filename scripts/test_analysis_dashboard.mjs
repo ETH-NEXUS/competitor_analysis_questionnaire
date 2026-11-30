@@ -149,7 +149,7 @@ assert.ok(finder, 'Product comparison starts with the module finder');
 const oncologyChip = descendants(finder, element => element.dataset?.module === 'Oncology')[0];
 await oncologyChip.click();
 assert.ok(finder.textContent.includes('for “Oncology”: Onco AG'), 'Specialty chips list the covering vendors');
-assert.ok(viewPage.get('products').textContent.includes('All reported offerings in detail'), 'Detailed offering table is kept');
+assert.ok(viewPage.get('products').textContent.includes('Clean up module and product names'), 'Name grouping stays available');
 for (const row of viewRows) assert.ok(viewPage.get('submissions').textContent.includes(`${row.provider} · #${row.id}`), 'Submissions stay visible');
 console.log('Findings, question overview and module finder passed');
 if (process.argv[2]) {

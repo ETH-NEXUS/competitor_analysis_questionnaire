@@ -753,94 +753,19 @@ function variantsFor(records, field) {
 }
 function renderProductComparison(rows) {
   products.replaceChildren();
-  const card = node('article', undefined, 'card');
-  card.append(node('h2', 'All reported offerings in detail'));
   const records = clinicalRecords(rows);
   if (!records.length) {
-    card.append(node('p', 'No products or modules reported for these filters.', 'empty'));
-    products.append(card);
+    products.append(node('p', 'No products or modules reported yet.', 'empty'));
     return;
   }
-  card.append(node('p', 'Products match automatically when the reported company and product names differ only in capitalization or spacing. Use Edit match to join names that refer to the same product; original answers stay unchanged.', 'muted'));
   const productGroups = groupingMap('clinicalProduct');
   const productName = record => {
     const raw = `${record.developer} — ${record.name}`;
     return productGroups.get(normalizeOther(raw)) || raw;
   };
-  const integrators = new Map();
-  for (const record of records) if (record.kind === 'integration' && record.response.scopes.includes('A')) {
-    const key = productName(record);
-    if (!integrators.has(key)) integrators.set(key, new Set());
-    integrators.get(key).add(record.response.provider);
-  }
-  const filters = node('div', undefined, 'matrix-filters');
-  const addFilter = (key, caption, values) => {
-    const label = node('label', caption);
-    const select = node('select');
-    const all = node('option', 'All'); all.value = ''; select.append(all);
-    for (const [value, text] of values) { const option = node('option', text); option.value = value; select.append(option); }
-    if (![...select.options].some(option => option.value === productFilters[key])) productFilters[key] = '';
-    select.value = productFilters[key];
-    select.addEventListener('change', () => { productFilters[key] = select.value; renderProductComparison(rows); });
-    label.append(select); filters.append(label);
-  };
-  addFilter('function', 'Functional area', [...new Set(records.flatMap(record => record.functions))].sort().map(value => [value, value]));
-  addFilter('specialty', 'Specialty', [...new Set(records.flatMap(record => record.specialties))].sort().map(value => [value, value]));
-  addFilter('source', 'Offering type', [['core', 'Core CIS'], ['integration', 'Third-party integration'], ['function', 'Specialized function']]);
-  card.append(filters);
-  const visible = records.filter(record =>
-    (!productFilters.function || record.functions.includes(productFilters.function)) &&
-    (!productFilters.specialty || record.specialties.includes(productFilters.specialty)) &&
-    (!productFilters.source || record.kind === productFilters.source)
-  );
-  card.append(node('p', `${visible.length} of ${records.length} reported offerings shown`, 'coverage'));
-  if (!visible.length) card.append(node('p', 'No offerings match these product filters.', 'empty'));
-  else {
-    const scroll = node('div', undefined, 'matrix-scroll');
-    const table = node('table', undefined, 'product-matrix');
-    const header = node('tr');
-    for (const title of ['Product', 'Reporting provider', 'Type', 'Integration type / purpose', 'CIS relationship', 'Functional areas', 'Specialties', 'Integrated by CIS providers', 'Connected CIS data reused', 'Write-back', 'Application', 'Patient context', 'Manual steps']) header.append(node('th', title));
-    const head = node('thead'); head.append(header); table.append(head);
-    const body = node('tbody');
-    for (const record of visible.sort((a, b) => productName(a).localeCompare(productName(b)) || a.response.provider.localeCompare(b.response.provider))) {
-      const row = node('tr');
-      const product = node('td'); product.append(node('strong', productName(record)));
-      const raw = `${record.developer} — ${record.name}`;
-      if (productName(record) !== raw) product.append(node('small', `Reported as ${raw}`));
-      if (record.description) product.append(node('small', record.description));
-      const matchButton = node('button', 'Edit match', 'product-match-button');
-      matchButton.type = 'button';
-      matchButton.setAttribute('aria-label', `Edit product match for ${raw}`);
-      matchButton.addEventListener('click', () => {
-        const editor = document.getElementById('product-match-editor');
-        if (!editor) return;
-        editor.open = true;
-        openEditors.add('clinicalProduct');
-        const target = [...editor.querySelectorAll('[data-variant]')].find(item => item.dataset.variant === normalizeOther(raw));
-        (target || editor).scrollIntoView({ behavior: 'smooth', block: 'center' });
-        target?.querySelector('input')?.focus({ preventScroll: true });
-      });
-      product.append(matchButton);
-      const type = record.kind === 'core' ? 'Core CIS' : record.kind === 'integration' ? 'Third-party integration' : 'Specialized function';
-      row.append(
-        product,
-        node('td', `${record.response.provider}\nResponse #${record.response.id}`),
-        node('td', type),
-        node('td', (record.purposes || []).join(', ') || '—'),
-        node('td', record.categoryB ? `${record.cisRelationship === 'other' ? `Other: ${record.cisRelationshipOther || 'not specified'}` : (record.response.version < 14 ? previousCisRelationshipLabels : cisRelationshipLabels)[record.cisRelationship] || 'Not answered'}${record.cisIntegration ? ` · Previously reported integration: ${cisIntegrationLabels[record.cisIntegration] || record.cisIntegration}` : ''}` : '—'),
-        node('td', record.functions.join(', ') || 'Not specified'),
-        node('td', record.specialties.join(', ') || 'Not specified'),
-        node('td', [...(integrators.get(productName(record)) || [])].sort().join(', ') || '—'),
-        node('td', workflowCell(record, 'reused_data')),
-        node('td', workflowCell(record, 'write_back')),
-        node('td', workflowCell(record, 'separate_app')),
-        node('td', workflowCell(record, 'patient_context')),
-        node('td', workflowCell(record, 'manual_steps')),
-      );
-      body.append(row);
-    }
-    table.append(body); scroll.append(table); card.append(scroll);
-  }
+  // Name clean-up stays available: groupings feed the module chips and the grid.
+  const card = node('details', undefined, 'card catalog-editor-card');
+  card.append(node('summary', 'Clean up module and product names'));
   const functionOptions = data.questions.find(q => q.id === 'clinicalCapabilities')?.options || [];
   const specialtyOptions = data.clinical_specialties || [];
   addCanonicalEditor(card, 'clinicalFunction', 'Group additional functional areas', variantsFor(records, 'otherFunctions'), functionOptions);
@@ -1424,11 +1349,11 @@ function figureRow(key, groups) {
   row.append(source);
   return row;
 }
-function figureTable(rows) {
+function figureTable(rows, labels = ['Measure', 'Figure', 'Response coverage', 'Source']) {
   const table = node('table', undefined, 'figure-table');
   const head = node('thead');
   const headings = node('tr');
-  for (const label of ['Measure', 'Figure', 'Response coverage', 'Source']) headings.append(node('th', label));
+  for (const label of labels) headings.append(node('th', label));
   head.append(headings); table.append(head);
   const body = node('tbody');
   rows.forEach(row => body.append(row));
@@ -1741,10 +1666,9 @@ function participationSection(groups) {
     const details = node('td', undefined, 'figure-coverage');
     details.append(node('span', names.length ? names.join(', ') : hasRoster ? 'None' : 'Invitation list not entered'));
     row.append(details);
-    row.append(node('td', 'Vendor outreach tracker', 'figure-source'));
     return row;
   });
-  section.append(figureTable(tableRows));
+  section.append(figureTable(tableRows, ['Measure', 'Figure', 'Vendors']));
   const note = node('p', undefined, 'muted');
   const link = node('a', 'Manage vendor outreach');
   link.href = '#outreach';
@@ -2020,20 +1944,25 @@ function renderModuleFinder(records, productName) {
   const functionOrder = (data.questions.find(q => q.id === 'clinicalCapabilities')?.options || []).filter(label => !/^Other\b/i.test(label));
   const specialtyOrder = (data.clinical_specialties || []).filter(label => !/^Other\b/i.test(label));
   const modules = new Map();
+  const addedSpecialties = new Set();
+  for (const record of records) record.specialties.forEach(label => { if (!specialtyOrder.includes(label)) addedSpecialties.add(label); });
   for (const record of records)
     for (const label of [...record.functions, ...record.specialties]) {
       if (label === 'Across specialties' || /^not (answered|specified)$/i.test(label)) continue;
       if (!modules.has(label)) modules.set(label, []);
       modules.get(label).push(record);
     }
-  const rank = label => functionOrder.includes(label) ? functionOrder.indexOf(label) : specialtyOrder.includes(label) ? 100 + specialtyOrder.indexOf(label) : 1000;
+  const rank = label => functionOrder.includes(label) ? functionOrder.indexOf(label) : specialtyOrder.includes(label) ? 100 + specialtyOrder.indexOf(label) : addedSpecialties.has(label) ? 2000 : 1000;
   const moduleNames = [...new Set([...functionOrder, ...specialtyOrder, ...modules.keys()])]
     .sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
+  const groupOf = label => functionOrder.includes(label) ? 'Functional areas' : specialtyOrder.includes(label) ? 'Specialties' : addedSpecialties.has(label) ? 'Additional specialties reported by vendors' : 'Additional functional areas reported by vendors';
+  const moduleGroups = () => ['Functional areas', 'Specialties', 'Additional functional areas reported by vendors', 'Additional specialties reported by vendors']
+    .map(group => [group, moduleNames.filter(label => groupOf(label) === group)]);
   const vendorsFor = list => [...new Set(list.map(record => record.response.provider))].sort((a, b) => a.localeCompare(b));
 
   const input = { value: moduleQuery };
   const chips = node('div', undefined, 'module-chips');
-  for (const [group, names] of [['Functional areas', moduleNames.filter(label => functionOrder.includes(label))], ['Specialties', moduleNames.filter(label => specialtyOrder.includes(label))], ['Additional areas reported by vendors', moduleNames.filter(label => !functionOrder.includes(label) && !specialtyOrder.includes(label))]]) {
+  for (const [group, names] of moduleGroups()) {
     if (!names.length) continue;
     const block = node('div', undefined, 'module-chip-group');
     block.append(node('span', group, 'module-chip-title'));
@@ -2104,7 +2033,7 @@ function renderModuleFinder(records, productName) {
   const body = node('tbody');
   let previousGroup = '';
   for (const label of moduleNames) {
-    const group = functionOrder.includes(label) ? 'Functional areas' : specialtyOrder.includes(label) ? 'Specialties' : 'Additional areas reported by vendors';
+    const group = groupOf(label);
     if (group !== previousGroup) {
       const divider = node('tr', undefined, 'vendor-group'); const cell = node('th', group); cell.colSpan = vendors.length + 2; divider.append(cell); body.append(divider);
       previousGroup = group;
@@ -2308,19 +2237,18 @@ function render() {
   if (scope.value) url.searchParams.set('scope', scope.value);
   if (mode.value === 'latest_product') url.searchParams.set('mode', 'latest_product');
   exportLink.href = url.href;
-  products.replaceChildren(); charts.replaceChildren(); providers.replaceChildren();
+  charts.replaceChildren(); providers.replaceChildren();
   renderPresentation(data.responses);
+  renderProductComparison(productGroups(data.responses).map(group => group.rows[0]));
   renderOutreach();
   renderSubmissions();
   updateSubmissionBadge();
   if (!rows.length) {
     const message = data.responses.length ? 'No responses match these filters.' : 'No submissions use the current questionnaire version yet. Earlier test submissions are available in the Submissions tab.';
-    products.append(node('p', message, 'empty'));
     charts.append(node('p', message, 'empty'));
     providers.append(node('p', message, 'empty'));
     return;
   }
-  renderProductComparison(rows);
   charts.append(renderQuestionOverview(rows));
   const sections = new Map();
   for (const q of data.questions) {
@@ -2365,7 +2293,7 @@ function render() {
 provider.addEventListener('change', render); scope.addEventListener('change', render); mode.addEventListener('change', render);
 function setActiveTab(id) {
   activeTab = id;
-  document.getElementById('detail-controls').hidden = id === 'presentation' || id === 'outreach';
+  document.getElementById('detail-controls').hidden = id === 'presentation' || id === 'outreach' || id === 'products';
   for (const name of ['presentation', 'outreach', 'products', 'charts', 'providers', 'submissions']) {
     document.getElementById(name).hidden = name !== activeTab;
     document.getElementById(`${name}-tab`).setAttribute('aria-pressed', String(name === activeTab));

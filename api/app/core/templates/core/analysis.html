@@ -10,6 +10,7 @@
 <header><div><p class="eyebrow">HOSPITAL IT · SUPERUSER</p><h1>Questionnaire analysis</h1></div><nav><a href="{% url 'admin:core_questionnaireresponse_changelist' %}">Django submissions</a><a href="{% url 'admin:index' %}">Administration</a></nav></header>
 <main>
   <form id="grouping-security" hidden>{% csrf_token %}</form>
+  <div class="top-actions">
   <details class="card pdf-import">
     <summary>Upload questionnaire PDF</summary>
     <p class="muted">Import a response PDF received from a vendor. Preview the recovered answers before saving them to analysis.</p>
@@ -20,6 +21,8 @@
       <div id="pdf-import-preview" hidden></div>
     </form>
   </details>
+  <a class="button" id="export-all" href="{% url 'questionnaire-analysis-csv' %}?mode=latest_product">Export CSV</a>
+  </div>
   <div id="detail-controls" hidden>
     <section class="toolbar" aria-label="Analysis filters">
       <label>Company / provider<select id="provider"><option value="">All providers</option></select></label>
@@ -30,7 +33,7 @@
     <div id="summary" role="status" class="summary-grid"></div>
     <p class="muted">Analysis and CSV use the latest current-version submission per product by default. A product is identified by its company and solution name. The Submissions tab includes every saved response and version.</p>
   </div>
-  <nav class="tabs" aria-label="Analysis views"><button id="presentation-tab" aria-pressed="true">Findings</button><button id="outreach-tab" aria-pressed="false">Vendor outreach</button><button id="products-tab" aria-pressed="false">Product comparison</button><button id="charts-tab" aria-pressed="false">All questions at a glance</button><button id="providers-tab" aria-pressed="false">Provider answers</button><button id="submissions-tab" aria-pressed="false">Submissions <span id="submissions-badge" class="submission-badge" hidden aria-live="polite"></span></button></nav>
+  <nav class="tabs" aria-label="Analysis views"><button id="presentation-tab" aria-pressed="true">Findings</button><button id="products-tab" aria-pressed="false">Product comparison</button><button id="charts-tab" aria-pressed="false">All questions at a glance</button><button id="providers-tab" aria-pressed="false">Providers</button><button id="outreach-tab" aria-pressed="false">Vendor outreach</button><button id="submissions-tab" aria-pressed="false">Submissions <span id="submissions-badge" class="submission-badge" hidden aria-live="polite"></span></button></nav>
   <section id="presentation" aria-label="Findings"></section>
   <section id="outreach" aria-label="Vendor outreach" hidden></section>
   <section id="products" aria-label="Product comparison" hidden></section>
