@@ -77,3 +77,4 @@ details.finding-dimension>summary{list-style:none}details.finding-dimension>summ
 .module-grid{margin-top:22px}.module-grid>summary{font-size:16px;color:#006d66}
 .module-grid-table th,.module-grid-table td{min-width:0;padding:7px 9px;text-align:center}.module-grid-table th:first-child{text-align:left;min-width:200px}.module-grid-table .vendor-column{writing-mode:vertical-rl;transform:rotate(180deg);white-space:nowrap;vertical-align:bottom;font-size:12px;padding:10px 6px}
 .module-grid-table td.matrix-yes{background:#e3f1ee}.module-count{font-weight:700}.module-grid-table .vendor-group th{text-align:left}
+.finding-intro{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin:8px 0 18px}.finding-intro .finding-nav{margin:0}.finding-base{margin:0;font-weight:600;color:#3c5552}

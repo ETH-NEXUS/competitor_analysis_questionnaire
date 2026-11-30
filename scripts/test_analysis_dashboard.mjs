@@ -132,20 +132,20 @@ const viewRows = [
 const viewQuestions = questions.map(q => q.id === 'deployment' ? { ...q, options: ['Customer on-premise', 'Private cloud', 'Public cloud', 'Vendor-hosted/SaaS', 'Hybrid deployment', 'Other'] } : q);
 const viewPage = run({ ...fixture, questions: viewQuestions, responses: viewRows, submissions: viewRows });
 const findings = viewPage.get('presentation');
-for (const title of ['Findings', 'Hosting', 'Interfaces', 'Data', 'Openness', 'Security · backup', 'AI · backup', 'Detailed figure tables'])
+for (const title of ['Hosting', 'Interfaces', 'Data', 'Openness', 'Security · backup', 'AI · backup', 'Detailed figure tables'])
   assert.ok(findings.textContent.includes(title), `Findings show ${title}`);
-assert.ok(findings.textContent.includes('Based on 2 products from 2 vendors'), 'Findings count every current product');
+assert.ok(findings.textContent.includes('2 products · 2 vendors'), 'Findings count every current product');
 assert.ok(findings.textContent.includes('1 / 2 products offer at least one cloud option'), 'Hosting headline uses the existing figure logic');
 assert.ok(findings.textContent.includes('1 / 2 products offer customer on-premise only'));
 const overview = descendants(viewPage.get('charts'), element => element.className === 'card question-overview')[0];
 assert.ok(overview, 'Question tables start with the overview');
 assert.equal(descendants(overview, element => element.className === 'overview-row').length, viewQuestions.filter(q => !q.legacy).length, 'Every question has an overview row');
 assert.ok(viewPage.get('charts').textContent.includes('Customer on-premise · 2'), 'Overview shows answer counts');
+const otherRow = { ...viewRows[0], id: 13, solution: 'Other Suite', answers: { ...viewRows[0].answers, deployment: 'Other: Sovereign Swiss cloud' }, answer_data: { ...viewRows[0].answer_data, deployment: { selected: ['5'], other_items: ['Sovereign Swiss cloud'] } } };
+const otherPage = run({ ...fixture, questions: viewQuestions, responses: [otherRow], submissions: [otherRow] });
+assert.ok(otherPage.get('charts').textContent.includes('“Sovereign Swiss cloud”'), 'Other answers show their own wording');
 const finder = descendants(viewPage.get('products'), element => element.className === 'card module-finder')[0];
 assert.ok(finder, 'Product comparison starts with the module finder');
-const moduleSearch = descendants(finder, element => element.type === 'search')[0];
-moduleSearch.value = 'chemotherapy'; await moduleSearch.dispatch('input');
-assert.ok(finder.textContent.includes('1 vendor with 1 offering for “chemotherapy”: Onco AG'), 'Keyword search finds modules by description');
 const oncologyChip = descendants(finder, element => element.dataset?.module === 'Oncology')[0];
 await oncologyChip.click();
 assert.ok(finder.textContent.includes('for “Oncology”: Onco AG'), 'Specialty chips list the covering vendors');

@@ -1718,7 +1718,7 @@ function renderOutreach() {
 }
 function participationSection(groups) {
   const section = node('section', undefined, 'presentation-section');
-  section.append(node('h2', 'Slide 2 · Vendor participation'));
+  section.append(node('h2', 'Vendor participation'));
   const invitations = data.invitations || [];
   const invited = invitations.filter(item => item.invitation_sent);
   const hasRoster = invited.length > 0;
@@ -1750,7 +1750,6 @@ function participationSection(groups) {
   link.href = '#outreach';
   link.addEventListener('click', event => { event.preventDefault(); setActiveTab('outreach'); });
   note.append(link);
-  note.append(node('span', '. Participation counts vendors with Invitation sent ticked; questionnaire answers match the vendor name or linked questionnaire name.'));
   section.append(note);
   if (!hasRoster) section.append(node('p', 'Tick Invitation sent in the vendor outreach tracker to establish the invited total.', 'muted'));
   if (unlisted.length) section.append(node('p', unlisted.length + ' responding vendor(s) need to be linked in the tracker: ' + unlisted.join(', ') + '.', 'muted'));
@@ -1764,7 +1763,6 @@ function renderPresentation(rows) {
   const groups = productGroups(rows);
   const previous = node('details', undefined, 'presentation-section previous-figures');
   previous.append(node('summary', 'Detailed figure tables (earlier slide layout)'));
-  previous.append(node('p', 'The same calculations as before, listed per slide of the earlier deck. Percentages show the share of eligible products reporting a capability.', 'muted'));
   for (const definition of presentationSections) {
     const section = node('section', undefined, 'presentation-section');
     section.append(node('h2', 'Slide ' + definition.slide + ' · ' + definition.title));
@@ -1889,22 +1887,34 @@ function distribution(q, rows) {
     ? [...(q.options || []), ...(data.clinical_specialties || [])].filter(label => !/^Other\b/i.test(label))
     : q.kind === 'capabilities' || q.kind === 'costs' || q.kind === 'text' ? [] : (q.options || []).filter(label => label !== otherOption(q));
   ordered.forEach(label => bars.set(label, []));
+  const otherTexts = new Map();
   if (q.kind !== 'text') {
-    for (const response of coverage.answered)
+    for (const response of coverage.answered) {
+      if (!['offerings', 'capabilities', 'costs'].includes(q.kind)) {
+        const items = otherItems(q, response);
+        if (items.length) otherTexts.set(response.id, items);
+      }
       for (const label of answerLabels(q, response)) {
         if (!bars.has(label)) bars.set(label, []);
         bars.get(label).push(response);
       }
+    }
   }
   let entries = [...bars.entries()].map(([label, voters]) => ({ label, rows: voters }));
   if (q.kind === 'offerings' || q.kind === 'capabilities' || q.kind === 'costs') entries = entries.filter(entry => entry.rows.length || ordered.includes(entry.label));
   if (q.kind === 'offerings') entries.sort((a, b) => b.rows.length - a.rows.length);
   return {
     asked, answered: coverage.answered, noAnswer: [...coverage.unanswered, ...coverage.notRecorded],
-    notAsked, bars: entries,
+    notAsked, bars: entries, otherTexts,
   };
 }
-function productNames(rows) { return rows.length ? sortedVendors(rows).map(productLabel).join('\n') : 'None'; }
+function productNames(rows, otherTexts) {
+  if (!rows.length) return 'None';
+  return sortedVendors(rows).map(response => {
+    const items = otherTexts?.get(response.id);
+    return items?.length ? `${productLabel(response)}: “${items.join('”, “')}”` : productLabel(response);
+  }).join('\n');
+}
 function addDistributionBars(parent, result, { showNoAnswer = true, highlight = [] } = {}) {
   const total = result.asked.length;
   const list = node('div', undefined, 'finding-bars');
@@ -1918,7 +1928,7 @@ function addDistributionBars(parent, result, { showNoAnswer = true, highlight = 
     button.append(heading, track);
     button.setAttribute('aria-label', `${entry.label}: ${entry.rows.length} of ${total} products. ${productNames(entry.rows).replace(/\n/g, ', ')}`);
     button.addEventListener('click', () => row.classList.toggle('open'));
-    row.append(button, node('div', productNames(entry.rows), 'voters'));
+    row.append(button, node('div', productNames(entry.rows, entry.label.startsWith('Other') ? result.otherTexts : null), 'voters'));
     list.append(row);
   }
   if (showNoAnswer && result.noAnswer.length) {
@@ -1945,7 +1955,7 @@ function questionButton(questionId, text) {
   const question = questionById.get(questionId);
   const button = node('button', text || (question ? `Q${question.number}` : questionId), 'link-button');
   button.type = 'button';
-  if (question) button.setAttribute('aria-label', `Open question ${question.number} in Question tables: ${question.label}`);
+  if (question) button.setAttribute('aria-label', `Open question ${question.number} in All questions at a glance: ${question.label}`);
   button.addEventListener('click', () => showQuestion(questionId));
   return button;
 }
@@ -1955,8 +1965,6 @@ function questionButton(questionId, text) {
 // ---------------------------------------------------------------------------
 function renderQuestionOverview(rows) {
   const card = node('article', undefined, 'card question-overview');
-  card.append(node('h2', 'All questions at a glance'));
-  card.append(node('p', `Each row shows how the ${rows.length} products in the current filter answered. Percentages are shares of the products that were asked the question. Open a row to see which products gave each answer, or jump to the full table below.`, 'muted'));
   const controls = node('div', undefined, 'overview-controls');
   const expand = node('button', 'Open all'); expand.type = 'button';
   const collapse = node('button', 'Close all'); collapse.type = 'button';
@@ -2009,7 +2017,6 @@ function moduleRecordText(record) {
 function renderModuleFinder(records, productName) {
   const card = node('article', undefined, 'card module-finder');
   card.append(node('h2', 'Which vendors cover a module?'));
-  card.append(node('p', 'Pick a functional area or specialty, or type any word (for example chemotherapy). The search covers product names, descriptions, functional areas and specialties of every reported offering.', 'muted'));
   const functionOrder = (data.questions.find(q => q.id === 'clinicalCapabilities')?.options || []).filter(label => !/^Other\b/i.test(label));
   const specialtyOrder = (data.clinical_specialties || []).filter(label => !/^Other\b/i.test(label));
   const modules = new Map();
@@ -2024,9 +2031,7 @@ function renderModuleFinder(records, productName) {
     .sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
   const vendorsFor = list => [...new Set(list.map(record => record.response.provider))].sort((a, b) => a.localeCompare(b));
 
-  const search = node('label', 'Module, specialty or keyword');
-  const input = node('input'); input.type = 'search'; input.placeholder = 'e.g. Oncology, chemotherapy, PDMS'; input.value = moduleQuery;
-  search.append(input); card.append(search);
+  const input = { value: moduleQuery };
   const chips = node('div', undefined, 'module-chips');
   for (const [group, names] of [['Functional areas', moduleNames.filter(label => functionOrder.includes(label))], ['Specialties', moduleNames.filter(label => specialtyOrder.includes(label))], ['Additional areas reported by vendors', moduleNames.filter(label => !functionOrder.includes(label) && !specialtyOrder.includes(label))]]) {
     if (!names.length) continue;
@@ -2051,7 +2056,7 @@ function renderModuleFinder(records, productName) {
     results.replaceChildren();
     const query = normalizeOther(moduleQuery);
     if (!query) {
-      results.append(node('p', `${records.length} offerings from ${vendorsFor(records).length} vendors. Select a module above to list the vendors that cover it.`, 'coverage'));
+      results.append(node('p', `${records.length} offerings · ${vendorsFor(records).length} vendors`, 'coverage'));
       return;
     }
     const exact = moduleNames.find(label => normalizeOther(label) === query);
@@ -2083,7 +2088,6 @@ function renderModuleFinder(records, productName) {
     }
     table.append(body); scroll.append(table); results.append(scroll);
   }
-  input.addEventListener('input', () => { moduleQuery = input.value; update(); });
   update();
 
   // Module × vendor grid
@@ -2091,7 +2095,6 @@ function renderModuleFinder(records, productName) {
   const grid = node('details', undefined, 'module-grid');
   grid.open = true;
   grid.append(node('summary', `Module coverage by vendor · ${moduleNames.filter(label => modules.has(label)).length} modules × ${vendors.length} vendors`));
-  grid.append(node('p', 'A tick means the vendor reported at least one offering in that module. Hover a tick to see the product. Click a module name to list its vendors above. Additional areas are written by vendors; use “Group additional functional areas” further down to merge spellings of the same area.', 'muted'));
   const scroll = node('div', undefined, 'matrix-scroll');
   const table = node('table', undefined, 'answer-matrix module-grid-table');
   const head = node('thead'); const header = node('tr');
@@ -2232,7 +2235,6 @@ function findingCard(spec, rows) {
     const list = node('dl', undefined, 'open-answers ai-mentions');
     for (const item of found) list.append(node('dt', productLabel(item.response)), node('dd', item.snippets.slice(0, 4).join('\n')));
     const details = node('details'); details.append(node('summary', 'Show the passages'), list); card.append(details);
-    card.append(node('p', 'Keyword search across all answers (AI, KI, machine learning, LLM, ambient, scribe, NLP). Check the passages before quoting them.', 'finding-note'));
     return card;
   }
   const q = questionById.get(spec.question);
@@ -2263,10 +2265,8 @@ function renderFindings(rows) {
   const productRows = groups.map(group => group.rows[0]);
   const vendorsCount = vendorGroups(productRows).length;
   const latest = productRows.reduce((max, response) => response.submitted > max ? response.submitted : max, '');
-  const intro = node('div', undefined, 'presentation-intro');
-  intro.append(node('h2', 'Findings'));
-  intro.append(node('p', `Based on ${productRows.length} products from ${vendorsCount} vendors (latest current-version submission per product${latest ? `, last one on ${new Date(latest).toLocaleDateString()}` : ''}). Each product counts once. Missing answers are shown as “No answer given” and never counted as No.`));
-  intro.append(node('p', 'This page shows what the data says. The slides add what it means. Click any bar to see the products behind it, the question number to open its full table, and Copy numbers to paste the figures elsewhere.'));
+  const intro = node('div', undefined, 'finding-intro');
+  intro.append(node('p', `${productRows.length} products · ${vendorsCount} vendors${latest ? ` · latest submission ${new Date(latest).toLocaleDateString()}` : ''}`, 'finding-base'));
   const nav = node('nav', undefined, 'finding-nav');
   for (const dimension of findingDimensions) {
     const link = node('a', dimension.title + (dimension.backup ? ' (backup)' : '')); link.href = '#finding-' + dimension.id;
@@ -2281,7 +2281,7 @@ function renderFindings(rows) {
     const section = node(dimension.backup ? 'details' : 'section', undefined, 'finding-dimension' + (dimension.backup ? ' backup' : ''));
     section.id = 'finding-' + dimension.id;
     const heading = node(dimension.backup ? 'summary' : 'div', undefined, 'finding-dimension-head');
-    heading.append(node('h2', dimension.title + (dimension.backup ? ' · backup' : '')), node('p', dimension.question, 'muted'));
+    heading.append(node('h2', dimension.title + (dimension.backup ? ' · backup' : '')));
     section.append(heading);
     const grid = node('div', undefined, 'finding-grid');
     for (const spec of dimension.findings) grid.append(findingCard(spec, productRows));
