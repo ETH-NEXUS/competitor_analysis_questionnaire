@@ -10,7 +10,7 @@
 <header><div><p class="eyebrow">HOSPITAL IT · SUPERUSER</p><h1>Questionnaire analysis</h1></div><nav><a href="{% url 'admin:core_questionnaireresponse_changelist' %}">Django submissions</a><a href="{% url 'admin:index' %}">Administration</a></nav></header>
 <main>
   <form id="grouping-security" hidden>{% csrf_token %}</form>
-  <nav class="tabs" aria-label="Analysis views"><button id="presentation-tab" aria-pressed="true">Findings</button><button id="products-tab" aria-pressed="false">Product comparison</button><button id="charts-tab" aria-pressed="false">All questions at a glance</button><button id="providers-tab" aria-pressed="false">Providers</button><button id="outreach-tab" aria-pressed="false">Vendor outreach</button><button id="submissions-tab" aria-pressed="false">Submissions <span id="submissions-badge" class="submission-badge" hidden aria-live="polite"></span></button></nav>
+  <nav class="tabs" aria-label="Analysis views"><button id="presentation-tab" aria-pressed="true">Findings</button><button id="products-tab" aria-pressed="false">Product comparison</button><button id="charts-tab" aria-pressed="false">All questions</button><button id="providers-tab" aria-pressed="false">Providers</button><button id="outreach-tab" aria-pressed="false">Vendor outreach</button><button id="submissions-tab" aria-pressed="false">Submissions <span id="submissions-badge" class="submission-badge" hidden aria-live="polite"></span></button></nav>
   <div id="submission-actions" class="top-actions" hidden>
   <details class="card pdf-import">
     <summary>Upload questionnaire PDF</summary>
@@ -35,7 +35,7 @@
   <section id="presentation" aria-label="Findings"></section>
   <section id="outreach" aria-label="Vendor outreach" hidden></section>
   <section id="products" aria-label="Product comparison" hidden></section>
-  <section id="charts" aria-label="All questions at a glance" hidden></section>
+  <section id="charts" aria-label="All questions" hidden></section>
   <section id="providers" aria-label="Provider answers" hidden></section>
   <section id="submissions" aria-label="Submissions" hidden></section>
 </main>

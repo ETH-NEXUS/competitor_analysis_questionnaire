@@ -1877,7 +1877,7 @@ function questionButton(questionId, text) {
   const question = questionById.get(questionId);
   const button = node('button', text || (question ? `Q${question.number}` : questionId), 'link-button');
   button.type = 'button';
-  if (question) button.setAttribute('aria-label', `Open question ${question.number} in All questions at a glance: ${question.label}`);
+  if (question) button.setAttribute('aria-label', `Open question ${question.number} in All questions: ${question.label}`);
   button.addEventListener('click', () => showQuestion(questionId));
   return button;
 }
@@ -1921,6 +1921,11 @@ function renderQuestionOverview(rows) {
       const list = node('dl', undefined, 'open-answers');
       for (const response of sortedVendors(result.answered)) list.append(node('dt', productLabel(response)), node('dd', response.answers[q.id]));
       if (result.answered.length) body.append(list);
+    } else if (q.kind === 'single') {
+      // Single choice adds up to 100%, so a pie fits. Multi-select answers overlap and stay as bars.
+      const slices = new Map(result.bars.filter(entry => entry.rows.length).map(entry => [entry.label, entry.rows]));
+      addPie(body, slices);
+      if (result.noAnswer.length) body.append(node('p', `No answer given: ${productNames(result.noAnswer).replace(/\n/g, ', ')}`, 'finding-note'));
     } else addDistributionBars(body, result);
     body.append(questionButton(q.id, 'Open full table for this question'));
     item.append(body);
@@ -1938,7 +1943,6 @@ function moduleRecordText(record) {
 }
 function renderModuleFinder(records, productName) {
   const card = node('article', undefined, 'card module-finder');
-  card.append(node('h2', 'Which vendors cover a module?'));
   const functionOrder = (data.questions.find(q => q.id === 'clinicalCapabilities')?.options || []).filter(label => !/^Other\b/i.test(label));
   const specialtyOrder = (data.clinical_specialties || []).filter(label => !/^Other\b/i.test(label));
   const modules = new Map();
