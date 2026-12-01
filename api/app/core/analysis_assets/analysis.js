@@ -397,10 +397,10 @@ function addChart(parent, groups, denominator) {
     parent.append(row);
   }
 }
-function addPie(parent, groups) {
+function addPie(parent, groups, palette) {
   const total = [...groups.values()].reduce((sum, voters) => sum + voters.length, 0);
   if (!total) { parent.append(node('p', 'No answers yet.', 'empty')); return; }
-  const colors = ['#007d76', '#dc8b28', '#526ac7', '#b05280', '#72943b', '#9263b3', '#387d9d', '#a75a3b'];
+  const colors = palette || ['#007d76', '#dc8b28', '#526ac7', '#b05280', '#72943b', '#9263b3', '#387d9d', '#a75a3b'];
   const layout = node('div', undefined, 'pie-layout');
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('viewBox', '0 0 240 240');
@@ -1986,7 +1986,7 @@ function renderQuestionOverview(rows) {
       const list = node('dl', undefined, 'open-answers');
       for (const response of sortedVendors(result.answered)) list.append(node('dt', productLabel(response)), node('dd', response.answers[q.id]));
       if (result.answered.length) body.append(list);
-    } else if (scaleQuestions[q.id]) {
+    } else if (scaleQuestions[q.id] && !scaleQuestions[q.id].findingsOnly) {
       scaleChart(body, q, rows);
     } else if (q.kind === 'single') {
       // Single choice adds up to 100%, so a pie fits. Multi-select answers overlap and stay as bars.
@@ -2133,8 +2133,82 @@ function renderModuleFinder(records, productName) {
 // Findings: the presentation figures, grouped by the analysis dimensions.
 // ---------------------------------------------------------------------------
 // Each subgroup answers one question a hospital would ask a vendor.
+const CLOUD_OPTIONS = ['Private cloud', 'Public cloud', 'Hybrid deployment'];
+// Findings only: where a product can run, as nested shares (cloud is a subset of outside the hospital).
+function hostingPie(parent, q, result) {
+  const groups = new Map([['Cloud option (private, public or hybrid)', []], ['Outside the hospital, vendor-run, no cloud', []], ['Only in the hospital (on-premise)', []]]);
+  const [cloud, vendor, inside] = [...groups.values()];
+  for (const response of sortedVendors(result.answered)) {
+    const labels = answerLabels(q, response);
+    if (!labels.length) continue;
+    if (labels.some(label => CLOUD_OPTIONS.includes(label))) cloud.push(response);
+    else if (labels.some(label => label !== 'Customer on-premise')) vendor.push(response);
+    else inside.push(response);
+  }
+  addPie(parent, groups, ['#007d76', '#7cc3bb', '#a3aaa8']);
+}
+// Findings only: one stacked bar per cost item, running costs first, project costs second.
+const COST_GROUPS = [
+  ['Running costs', ['Software updates', 'Major version upgrades', 'Standard support', 'Training / implementation training', 'Hosting / infrastructure']],
+  ['Project costs', ['Initial implementation', 'Data migration', 'Interfaces / integrations', 'Vendor-provided configuration / customization', 'Custom development']],
+];
+const COST_STATUS = [
+  ['Included', 'Included', '#007d76', '#fff'],
+  ['One-time additional', 'Extra, one-time', '#dc8b28', '#17302d'],
+  ['Recurring additional', 'Extra, recurring', '#a8561a', '#fff'],
+  ['Depends on scope/contract', 'Depends on contract', '#f1d9b0', '#17302d'],
+  ['', 'Not applicable / no answer', '#e6ebea', '#17302d'],
+];
+function costsStack(parent, q, result) {
+  const responses = sortedVendors(result.answered);
+  if (!responses.length) return;
+  const wrap = node('div', undefined, 'scale cost-stack');
+  const legend = node('div', undefined, 'cost-legend');
+  for (const [, label, color] of COST_STATUS) {
+    const key = node('span', undefined, 'cost-key'); const swatch = node('i'); swatch.style.background = color;
+    key.append(swatch, node('span', label)); legend.append(key);
+  }
+  wrap.append(legend);
+  const tip = node('div', '', 'scale-tip'); tip.hidden = true;
+  for (const [groupTitle, items] of COST_GROUPS) {
+    wrap.append(node('div', groupTitle, 'cost-group'));
+    for (const item of items) {
+      const buckets = COST_STATUS.map(() => []);
+      for (const response of responses) {
+        const found = answerLabels(q, response).find(label => label.startsWith(item + ' → '));
+        const status = found ? found.slice(item.length + 3) : '';
+        const index = COST_STATUS.findIndex(([value]) => value && value === status);
+        buckets[index >= 0 ? index : COST_STATUS.length - 1].push(response);
+      }
+      const row = node('div', undefined, 'cost-row');
+      row.append(node('span', item.replace('Vendor-provided configuration / customization', 'Configuration / customisation').replace('Training / implementation training', 'Training'), 'cost-label'));
+      const bar = node('div', undefined, 'scale-bar cost-bar');
+      buckets.forEach((members, index) => {
+        if (!members.length) return;
+        const [, label, color, text] = COST_STATUS[index];
+        const seg = node('button', String(members.length), 'scale-seg'); seg.type = 'button';
+        seg.style.flex = `${members.length} 1 0`; seg.style.background = color; seg.style.color = text;
+        const names = members.map(productLabel).join('\n');
+        seg.setAttribute('aria-label', `${item}, ${label}: ${members.length}. ${names.replace(/\n/g, ', ')}`);
+        const show = () => {
+          tip.textContent = `${item} · ${label} · ${members.length}\n${names}`;
+          tip.hidden = false;
+          tip.style.top = `${row.offsetTop + row.offsetHeight + 4}px`;
+          tip.style.left = `${Math.max(0, Math.min(seg.offsetLeft, wrap.clientWidth - tip.offsetWidth))}px`;
+        };
+        const hide = () => { tip.hidden = true; };
+        seg.addEventListener('mouseenter', show); seg.addEventListener('focus', show);
+        seg.addEventListener('mouseleave', hide); seg.addEventListener('blur', hide);
+        bar.append(seg);
+      });
+      row.append(bar); wrap.append(row);
+    }
+  }
+  wrap.append(tip);
+  parent.append(wrap);
+}
 const F = {
-  deployment: { question: 'deployment', title: 'Deployment models offered', measure: 'cloud', caption: 'offer at least one cloud option (private, public, SaaS or hybrid)', also: [{ only: ['Customer on-premise'], caption: 'offer customer on-premise only' }] },
+  deployment: { question: 'deployment', title: 'Deployment models offered', measure: 'cloud', hostingPie: true, caption: 'can be run outside the hospital (cloud or vendor-run)', also: [{ options: CLOUD_OPTIONS, caption: 'offer a cloud option (private, public or hybrid)' }, { only: ['Customer on-premise'], caption: 'run only in the hospital (customer on-premise)' }] },
   switzerland: { question: 'switzerland', title: 'All patient data can stay in Switzerland', measure: 'swissResidency', caption: 'can keep all patient data, including backups, in Switzerland', also: [{ options: ['Yes, but subject to specific deployment/hosting model'], caption: 'of these only under a specific hosting model' }] },
   apiAccess: { question: 'apiAccess', title: 'Access through documented, standardized APIs', options: ['Most or all relevant data and functionality are accessible through documented, standardized interfaces/APIs'], caption: 'say most or all data and functions are reachable through documented standard APIs' },
   apiTypes: { question: 'apiTypes', title: 'Documented API types', measure: 'documentedApis', caption: 'provide documented APIs', also: [{ options: ['Proprietary REST APIs'], caption: 'offer proprietary REST APIs' }, { options: ['Standards-based REST APIs (e.g. HL7 FHIR)'], caption: 'offer standards-based REST APIs' }] },
@@ -2177,7 +2251,7 @@ const F = {
   patientExchange: { question: 'patientExchange', title: 'Patient solution data exchange' },
   patientIndependent: { question: 'patientIndependent', title: 'Patient solution independent of CIS' },
   pricing: { question: 'pricing', title: 'Licence / subscription pricing' },
-  costs: { question: 'costs', title: 'Included and additional costs' },
+  costs: { question: 'costs', title: 'What is in the price?', costsStack: true },
   requirements: { question: 'requirements', title: 'Standard configuration without custom integration' },
   rollout: { question: 'rollout', title: 'Rollout approaches' },
   migration: { question: 'migration', title: 'Migration approach' },
@@ -2245,6 +2319,10 @@ function findingChaptersWithRest() {
 
 // Scale questions: answers ordered from closed / vendor-dependent (left) to open / customer-controlled (right).
 const scaleQuestions = {
+  // Findings only; All questions keeps the plain distribution.
+  term: { findingsOnly: true, ends: ['Long commitment', 'Flexible'], levels: [
+    ['>5 years', 'More than 5 years'], ['>3–5 years', '3–5 years'], ['>1–3 years', '1–3 years'], ['≤1 year', '1 year or less'],
+  ] },
   apiAccess: { ends: ['Closed', 'Open'], levels: [
     ['No documented, standardized interfaces/APIs are available', 'No documented API'],
     ['Interfaces/APIs are available only for selected data domains or specific use cases', 'Selected data / use cases only'],
@@ -2486,7 +2564,9 @@ function findingCard(spec, rows) {
     }
   }
   const highlight = spec.options || spec.only || (figureSpecs[spec.measure]?.terms || []).filter(term => term.id === q.id).flatMap(term => term.labels);
-  if (scaleQuestions[q.id]) scaleChart(card, q, rows);
+  if (spec.hostingPie) hostingPie(card, q, result);
+  else if (spec.costsStack) costsStack(card, q, result);
+  else if (scaleQuestions[q.id]) scaleChart(card, q, rows);
   else if (q.kind === 'text') {
     const list = node('dl', undefined, 'open-answers');
     for (const response of sortedVendors(result.answered)) list.append(node('dt', productLabel(response)), node('dd', response.answers[q.id]));
