@@ -29,3 +29,6 @@ domains:
           uri: /
           path: /web_root/${SMNRP_DOMAINS}/
           try_files: true
+
+nginx:
+  allow_classical_key_exchange: true
