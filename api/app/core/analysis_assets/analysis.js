@@ -384,7 +384,7 @@ function addChart(parent, groups, denominator) {
     const button = node('button', undefined, 'bar');
     const fill = node('span', undefined, 'bar-fill');
     fill.style.width = `${denominator ? voters.length / denominator * 100 : 0}%`;
-    const count = node('span', `${voters.length} (${denominator ? Math.round(voters.length / denominator * 100) : 0}%)`, 'bar-count');
+    const count = node('span', `${voters.length} of ${denominator}`, 'bar-count');
     const names = voters.map(r => `${r.provider}${r.solution ? ' / ' + r.solution : ''} (response #${r.id})`).join('\n');
     const heading = node('span', undefined, 'bar-heading');
     heading.append(node('span', label, 'bar-label'), count);
@@ -415,7 +415,7 @@ function addPie(parent, groups, palette) {
   for (const [label, voters] of groups) {
     const color = colors[index++ % colors.length];
     const percent = voters.length / total * 100;
-    const caption = `${label}: ${voters.length} (${percent.toFixed(1)}%)`;
+    const caption = `${label}: ${voters.length} of ${total}`;
     const names = voters.map(r => `${r.provider}${r.solution ? ' / ' + r.solution : ''} (response #${r.id})`).join('\n');
     const show = () => { tooltip.textContent = `${caption}\n${names || 'No respondents'}`; };
     const button = node('button', undefined, 'pie-key');
@@ -438,7 +438,7 @@ function addPie(parent, groups, palette) {
     svg.append(shape); angle = end;
   }
   layout.append(svg, legend); parent.append(layout, tooltip);
-  parent.append(node('p', 'Percentages are among answered submissions; unanswered and not-asked responses are excluded.', 'muted'));
+  parent.append(node('p', 'Counts are among answered submissions; unanswered and not-asked responses are excluded.', 'muted'));
 }
 function addGroup(groups, label, response) {
   if (!groups.has(label)) groups.set(label, []);
@@ -1375,7 +1375,6 @@ function figureRow(key, groups) {
     value.append(node('span', (spec.kind === 'count' ? result.answered.length : groups.length) ? result.matched.length + ' products' : '—'));
   } else if (result.answered.length) {
     value.append(node('span', result.matched.length + ' / ' + result.eligible));
-    value.append(node('small', Math.round(result.matched.length / result.eligible * 100) + '% of eligible products reporting this'));
   } else value.append(node('span', '—'));
   row.append(value);
   const coverage = node('td', undefined, 'figure-coverage');
@@ -1907,7 +1906,7 @@ function addDistributionBars(parent, result, { showNoAnswer = true, highlight = 
     const row = node('div', undefined, 'bar-row' + (highlight.includes(entry.label) ? ' highlighted' : '') + (entry.rows.length ? '' : ' zero'));
     const button = node('button', undefined, 'bar'); button.type = 'button';
     const heading = node('span', undefined, 'bar-heading');
-    heading.append(node('span', entry.label, 'bar-label'), node('span', `${entry.rows.length} (${percent(entry.rows.length, total)}%)`, 'bar-count'));
+    heading.append(node('span', entry.label, 'bar-label'), node('span', `${entry.rows.length} of ${total}`, 'bar-count'));
     const track = node('span', undefined, 'bar-track'); const fill = node('span', undefined, 'bar-fill');
     fill.style.width = `${total ? entry.rows.length / total * 100 : 0}%`; track.append(fill);
     button.append(heading, track);
@@ -1920,7 +1919,7 @@ function addDistributionBars(parent, result, { showNoAnswer = true, highlight = 
     const row = node('div', undefined, 'bar-row no-answer');
     const button = node('button', undefined, 'bar'); button.type = 'button';
     const heading = node('span', undefined, 'bar-heading');
-    heading.append(node('span', 'No answer given', 'bar-label'), node('span', `${result.noAnswer.length} (${percent(result.noAnswer.length, total)}%)`, 'bar-count'));
+    heading.append(node('span', 'No answer given', 'bar-label'), node('span', `${result.noAnswer.length} of ${total}`, 'bar-count'));
     const track = node('span', undefined, 'bar-track'); const fill = node('span', undefined, 'bar-fill');
     fill.style.width = `${total ? result.noAnswer.length / total * 100 : 0}%`; track.append(fill);
     button.append(heading, track);
@@ -2521,7 +2520,7 @@ function aiMentions(rows) {
 function findingText(spec, q, result, headline) {
   const lines = [`${spec.title} (Q${q.number}, ${result.asked.length} products asked)`];
   if (headline) lines.push(`${headline.count} of ${headline.total} products ${spec.caption}`);
-  for (const entry of result.bars) lines.push(`- ${entry.label}: ${entry.rows.length} (${percent(entry.rows.length, result.asked.length)}%)`);
+  for (const entry of result.bars) lines.push(`- ${entry.label}: ${entry.rows.length} of ${result.asked.length}`);
   if (result.noAnswer.length) lines.push(`- No answer: ${result.noAnswer.length}`);
   return lines.join('\n');
 }
