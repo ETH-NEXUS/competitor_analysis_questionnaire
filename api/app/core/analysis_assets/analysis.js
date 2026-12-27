@@ -1711,7 +1711,8 @@ function compositionSection(productRows) {
     return row;
   });
   const groupTable = figureTable(groupRows, ['Product group', 'Products']);
-  section.append(groupTable, exportButton(() => groupTable, 'Sample composition product groups', false));
+  const groupHead = node('div', undefined, 'finding-title'); groupHead.append(node('h3', 'Product groups'), exportButton(() => groupTable, 'Sample composition product groups', false));
+  section.append(groupHead, groupTable);
   section.append(node('p', 'A product can belong to more than one group.', 'muted'));
   const records = clinicalRecords(productRows);
   const coverTable = (title, labels, field) => {
@@ -1721,9 +1722,9 @@ function compositionSection(productRows) {
       row.append(node('td', label), cell(products.filter(response => response.scopes.includes('A'))), cell(products.filter(response => !response.scopes.includes('A'))));
       return row;
     });
-    section.append(node('h3', title));
     const table = figureTable(rowsFor, [title, 'Hospital-wide CIS', 'Other products']);
-    section.append(table, exportButton(() => table, `Sample composition ${title}`, false));
+    const head = node('div', undefined, 'finding-title'); head.append(node('h3', title), exportButton(() => table, `Sample composition ${title}`, false));
+    section.append(head, table);
   };
   coverTable('Functional area', data.questions.find(q => q.id === 'clinicalCapabilities')?.options || [], 'functions');
   coverTable('Specialty', (data.clinical_specialties || []).filter(label => label !== 'Across specialties' && !label.startsWith('Other')), 'specialties');
@@ -2421,7 +2422,7 @@ function scaleResult(q, rows) {
   return { config, levels, other, marked, total: levels.reduce((sum, level) => sum + level.rows.length, 0) + other.length };
 }
 const scaleColors = count => scaleRamps[count] || scaleRamps[5];
-function scaleChart(parent, q, rows) {
+function scaleChart(parent, q, rows, ownExport = true) {
   const result = scaleResult(q, rows);
   const { config, levels, other, marked, total } = result;
   if (!total) return;
@@ -2459,7 +2460,7 @@ function scaleChart(parent, q, rows) {
   if (config.marker && marked.size) wrap.append(node('p', `◆ ${marked.size} ${config.marker[1]}`, 'scale-marker'));
   const exportButton = node('button', 'Export graph', 'copy-button'); exportButton.type = 'button';
   exportButton.addEventListener('click', () => exportScale(q, result));
-  wrap.append(exportButton);
+  if (ownExport) wrap.append(exportButton);
   parent.append(wrap);
 }
 // Paper export: counts and answer levels only, no product names.
@@ -2502,13 +2503,12 @@ function scaleSvg(q, result) {
 function exportAggregated(element, name, filtered = true) {
   const box = element.getBoundingClientRect();
   const copy = element.cloneNode(true);
-  copy.querySelectorAll('.voters, .pie-tooltip, .scale-tip, .open-answers, details, button.copy-button, .finding-footer, .question-link, td.figure-coverage').forEach(item => item.remove());
+  copy.querySelectorAll('.voters, .pie-tooltip, .scale-tip, .open-answers, details, button.copy-button, .export-icon, .finding-footer, .question-link, td.figure-coverage').forEach(item => item.remove());
   for (const item of [copy, ...copy.querySelectorAll('*')]) { item.removeAttribute('title'); item.removeAttribute('aria-label'); }
   copy.querySelectorAll('[style*="display: none"]').forEach(item => item.remove());
   copy.style.margin = '0'; copy.style.width = `${Math.ceil(box.width)}px`;
-  const note = node('p', `${filtered && findingScope ? data.scopes[findingScope] + ' · ' : ''}Aggregated results; product names removed.`, 'muted');
   const css = [...document.styleSheets].map(sheet => { try { return [...sheet.cssRules].map(rule => rule.cssText).join('\n'); } catch { return ''; } }).join('\n');
-  const holder = document.createElement('div'); holder.style.cssText = 'position:absolute;left:-10000px;top:0;background:#fff;padding:16px'; holder.append(copy, note); document.body.append(holder);
+  const holder = document.createElement('div'); holder.style.cssText = 'position:absolute;left:-10000px;top:0;background:#fff;padding:16px'; holder.append(copy); document.body.append(holder);
   const width = Math.ceil(holder.offsetWidth), height = Math.ceil(holder.offsetHeight);
   holder.remove(); holder.style.cssText = 'background:#fff;padding:16px';
   const xml = new XMLSerializer().serializeToString(holder);
@@ -2527,10 +2527,17 @@ function exportAggregated(element, name, filtered = true) {
   image.onerror = () => download(source, 'svg');
   image.src = source;
 }
-function exportButton(getElement, name, filtered = true) {
-  const button = node('button', 'Export', 'copy-button'); button.type = 'button';
-  button.addEventListener('click', () => exportAggregated(getElement(), name, filtered));
+const EXPORT_ICON = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3"/><path d="m7 8 5-5 5 5"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg>';
+function exportIcon(onClick, name) {
+  const button = node('button', undefined, 'export-icon'); button.type = 'button';
+  button.innerHTML = EXPORT_ICON;
+  button.title = `Export ${name} (aggregated, no product names)`;
+  button.setAttribute('aria-label', button.title);
+  button.addEventListener('click', onClick);
   return button;
+}
+function exportButton(getElement, name, filtered = true) {
+  return exportIcon(() => exportAggregated(getElement(), name, filtered), name);
 }
 function exportScale(q, result) {
   const svg = scaleSvg(q, result);
@@ -2604,14 +2611,13 @@ function findingCard(spec, rows) {
   const card = node('article', undefined, 'finding-card');
   if (spec.aiMentions) {
     const found = aiMentions(rows);
-    card.append(node('h3', spec.title));
+    const aiTitle = node('div', undefined, 'finding-title'); aiTitle.append(node('h3', spec.title), exportButton(() => card, spec.title)); card.append(aiTitle);
     const figure = node('div', undefined, 'finding-figure');
     figure.append(node('strong', `${found.length} / ${rows.length}`), node('span', 'products mention AI, speech recognition or language models somewhere in their answers'));
     card.append(figure);
     const list = node('dl', undefined, 'open-answers ai-mentions');
     for (const item of found) list.append(node('dt', productLabel(item.response)), node('dd', item.snippets.slice(0, 4).join('\n')));
     const details = node('details'); details.append(node('summary', 'Show the passages'), list); card.append(details);
-    card.append(exportButton(() => card, spec.title));
     return card;
   }
   const q = questionById.get(spec.question);
@@ -2619,7 +2625,11 @@ function findingCard(spec, rows) {
   const result = distribution(q, rows);
   const headline = spec.caption ? headlineFor(spec, q, result, rows) : null;
   const title = node('div', undefined, 'finding-title');
-  title.append(node('h3', spec.title), questionButton(q.id));
+  const tools = node('span', undefined, 'finding-tools');
+  tools.append(questionButton(q.id));
+  if (scaleQuestions[q.id]) tools.append(exportIcon(() => exportScale(q, scaleResult(q, rows)), spec.title));
+  else if (q.kind !== 'text') tools.append(exportButton(() => card, spec.title));
+  title.append(node('h3', spec.title), tools);
   card.append(title);
   if (headline) {
     const figure = node('div', undefined, 'finding-figure');
@@ -2633,7 +2643,7 @@ function findingCard(spec, rows) {
   const highlight = spec.options || spec.only || (figureSpecs[spec.measure]?.terms || []).filter(term => term.id === q.id).flatMap(term => term.labels);
   if (spec.hostingPie) hostingPie(card, q, result);
   else if (spec.costsStack) costsStack(card, q, result);
-  else if (scaleQuestions[q.id]) scaleChart(card, q, rows);
+  else if (scaleQuestions[q.id]) scaleChart(card, q, rows, false);
   else if (q.kind === 'text') {
     const list = node('dl', undefined, 'open-answers');
     for (const response of sortedVendors(result.answered)) list.append(node('dt', productLabel(response)), node('dd', response.answers[q.id]));
@@ -2642,7 +2652,6 @@ function findingCard(spec, rows) {
   } else addDistributionBars(card, result, { highlight });
   const footer = node('div', undefined, 'finding-footer');
   footer.append(node('span', coverageNote(q, result), 'finding-note'), copyButton(() => findingText(spec, q, result, headline)));
-  if (!scaleQuestions[q.id] && q.kind !== 'text') footer.append(exportButton(() => card, spec.title));
   card.append(footer);
   return card;
 }
@@ -2663,8 +2672,6 @@ function renderFindings(rows) {
   intro.append(nav);
   const fragments = [intro];
   if (!productRows.length) { intro.append(node('p', 'No current-version submissions are available yet.')); return fragments; }
-  fragments.push(participationSection(vendorGroups(productRows)));
-  fragments.push(compositionSection(productRows));
   const scoped = findingScope ? productRows.filter(response => response.scopes.includes(findingScope)) : productRows;
   const filter = node('div', undefined, 'module-chip-group finding-filter');
   filter.append(node('span', 'Show findings for', 'module-chip-title'));
@@ -2676,6 +2683,8 @@ function renderFindings(rows) {
     filter.append(chip);
   }
   fragments.push(filter);
+  fragments.push(participationSection(vendorGroups(productRows)));
+  fragments.push(compositionSection(productRows));
   for (const chapter of chapters) {
   const chapterSection = node('section', undefined, 'finding-chapter');
   chapterSection.id = 'chapter-' + chapter.id;

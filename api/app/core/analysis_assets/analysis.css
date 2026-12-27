@@ -133,3 +133,4 @@ details.finding-dimension>summary h3::after{content:' ▸';color:#007d76}details
 @media(max-width:600px){.cost-row{grid-template-columns:1fr;gap:4px}}
 .composition-gap td{color:#a75a3b}.figure-table td.zero{color:#a3aaa8}
 .finding-filter{position:sticky;top:0;z-index:4;background:#f4f7f7;padding:8px 0;margin:10px 0}
+.finding-tools{display:flex;align-items:center;gap:8px;flex-shrink:0}.export-icon{display:inline-flex;align-items:center;justify-content:center;width:32px;height:32px;padding:0;border-radius:7px;color:#007d76;border-color:#c6d8d5}.export-icon:hover{background:#e3f1ee}.finding-filter{box-shadow:0 1px 0 #dce5e4}
