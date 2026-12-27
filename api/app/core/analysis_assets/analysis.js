@@ -1698,6 +1698,35 @@ function renderOutreach() {
   }
   outreach.append(card);
 }
+// Sample composition: which product groups and functional areas the answers cover, gaps included.
+function compositionSection(productRows) {
+  const section = node('section', undefined, 'presentation-section');
+  section.append(node('h2', 'Sample composition'));
+  const names = list => sortedVendors(list).map(productLabel).join('\n');
+  const cell = (list, cls) => { const td = node('td', String(list.length), cls || 'figure-value'); if (list.length) td.title = names(list); else td.classList.add('zero'); return td; };
+  const groupRows = Object.entries(data.scopes).map(([code, label]) => {
+    const row = node('tr');
+    row.append(node('td', label), cell(productRows.filter(response => response.scopes.includes(code))));
+    return row;
+  });
+  section.append(figureTable(groupRows, ['Product group', 'Products']));
+  section.append(node('p', 'A product can belong to more than one group.', 'muted'));
+  const records = clinicalRecords(productRows);
+  const coverTable = (title, labels, field) => {
+    const rowsFor = labels.map(label => {
+      const products = [...new Set(records.filter(record => record[field].includes(label)).map(record => record.response))];
+      const row = node('tr', undefined, products.length ? '' : 'composition-gap');
+      row.append(node('td', label), cell(products.filter(response => response.scopes.includes('A'))), cell(products.filter(response => !response.scopes.includes('A'))));
+      return row;
+    });
+    section.append(node('h3', title));
+    section.append(figureTable(rowsFor, [title, 'Hospital-wide CIS', 'Other products']));
+  };
+  coverTable('Functional area', data.questions.find(q => q.id === 'clinicalCapabilities')?.options || [], 'functions');
+  coverTable('Specialty', (data.clinical_specialties || []).filter(label => label !== 'Across specialties' && !label.startsWith('Other')), 'specialties');
+  section.append(node('p', 'Hover a number to see the products. Rows with 0 are not covered by the responses. Free-text areas are listed in Product comparison.', 'muted'));
+  return section;
+}
 function participationSection(groups) {
   const section = node('section', undefined, 'presentation-section');
   section.append(node('h2', 'Vendor participation'));
@@ -2595,6 +2624,7 @@ function renderFindings(rows) {
   const fragments = [intro];
   if (!productRows.length) { intro.append(node('p', 'No current-version submissions are available yet.')); return fragments; }
   fragments.push(participationSection(vendorGroups(productRows)));
+  fragments.push(compositionSection(productRows));
   for (const chapter of chapters) {
   const chapterSection = node('section', undefined, 'finding-chapter');
   chapterSection.id = 'chapter-' + chapter.id;
