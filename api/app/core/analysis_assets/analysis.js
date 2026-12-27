@@ -1710,7 +1710,8 @@ function compositionSection(productRows) {
     row.append(node('td', label), cell(productRows.filter(response => response.scopes.includes(code))));
     return row;
   });
-  section.append(figureTable(groupRows, ['Product group', 'Products']));
+  const groupTable = figureTable(groupRows, ['Product group', 'Products']);
+  section.append(groupTable, exportButton(() => groupTable, 'Sample composition product groups', false));
   section.append(node('p', 'A product can belong to more than one group.', 'muted'));
   const records = clinicalRecords(productRows);
   const coverTable = (title, labels, field) => {
@@ -1721,7 +1722,8 @@ function compositionSection(productRows) {
       return row;
     });
     section.append(node('h3', title));
-    section.append(figureTable(rowsFor, [title, 'Hospital-wide CIS', 'Other products']));
+    const table = figureTable(rowsFor, [title, 'Hospital-wide CIS', 'Other products']);
+    section.append(table, exportButton(() => table, `Sample composition ${title}`, false));
   };
   coverTable('Functional area', data.questions.find(q => q.id === 'clinicalCapabilities')?.options || [], 'functions');
   coverTable('Specialty', (data.clinical_specialties || []).filter(label => label !== 'Across specialties' && !label.startsWith('Other')), 'specialties');
@@ -2495,6 +2497,41 @@ function scaleSvg(q, result) {
   parts.push(`<text x="${x0}" y="${height - 12}" font-size="11" fill="#7a8f8b">${esc(foot.join(' · '))}</text>`);
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" font-family="Helvetica, Arial, sans-serif">${parts.join('')}</svg>`;
 }
+// Export a graph or table as an image with aggregated numbers only: product names, hover lists,
+// written answers and buttons are stripped from a copy before it is drawn.
+function exportAggregated(element, name, filtered = true) {
+  const box = element.getBoundingClientRect();
+  const copy = element.cloneNode(true);
+  copy.querySelectorAll('.voters, .pie-tooltip, .scale-tip, .open-answers, details, button.copy-button, .finding-footer, .question-link, td.figure-coverage').forEach(item => item.remove());
+  for (const item of [copy, ...copy.querySelectorAll('*')]) { item.removeAttribute('title'); item.removeAttribute('aria-label'); }
+  copy.querySelectorAll('[style*="display: none"]').forEach(item => item.remove());
+  copy.style.margin = '0'; copy.style.width = `${Math.ceil(box.width)}px`;
+  const note = node('p', `${filtered && findingScope ? data.scopes[findingScope] + ' · ' : ''}Aggregated results; product names removed.`, 'muted');
+  const css = [...document.styleSheets].map(sheet => { try { return [...sheet.cssRules].map(rule => rule.cssText).join('\n'); } catch { return ''; } }).join('\n');
+  const holder = document.createElement('div'); holder.style.cssText = 'position:absolute;left:-10000px;top:0;background:#fff;padding:16px'; holder.append(copy, note); document.body.append(holder);
+  const width = Math.ceil(holder.offsetWidth), height = Math.ceil(holder.offsetHeight);
+  holder.remove(); holder.style.cssText = 'background:#fff;padding:16px';
+  const xml = new XMLSerializer().serializeToString(holder);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><foreignObject width="100%" height="100%"><div xmlns="http://www.w3.org/1999/xhtml" style="font-family:system-ui,sans-serif;color:#173331"><style>${css.replace(/</g, '\\3c ')}</style>${xml}</div></foreignObject></svg>`;
+  const source = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+  const file = name.replace(/[^a-z0-9-]+/gi, '-').replace(/^-|-$/g, '').toLowerCase() || 'finding';
+  const download = (href, extension) => { const link = document.createElement('a'); link.href = href; link.download = `${file}.${extension}`; document.body.append(link); link.click(); link.remove(); };
+  const image = new Image();
+  image.onload = () => {
+    try {
+      const canvas = document.createElement('canvas'); canvas.width = width * 2; canvas.height = height * 2;
+      const context = canvas.getContext('2d'); context.scale(2, 2); context.fillStyle = '#fff'; context.fillRect(0, 0, width, height); context.drawImage(image, 0, 0);
+      download(canvas.toDataURL('image/png'), 'png');
+    } catch { download(source, 'svg'); }
+  };
+  image.onerror = () => download(source, 'svg');
+  image.src = source;
+}
+function exportButton(getElement, name, filtered = true) {
+  const button = node('button', 'Export', 'copy-button'); button.type = 'button';
+  button.addEventListener('click', () => exportAggregated(getElement(), name, filtered));
+  return button;
+}
 function exportScale(q, result) {
   const svg = scaleSvg(q, result);
   const source = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
@@ -2574,6 +2611,7 @@ function findingCard(spec, rows) {
     const list = node('dl', undefined, 'open-answers ai-mentions');
     for (const item of found) list.append(node('dt', productLabel(item.response)), node('dd', item.snippets.slice(0, 4).join('\n')));
     const details = node('details'); details.append(node('summary', 'Show the passages'), list); card.append(details);
+    card.append(exportButton(() => card, spec.title));
     return card;
   }
   const q = questionById.get(spec.question);
@@ -2604,6 +2642,7 @@ function findingCard(spec, rows) {
   } else addDistributionBars(card, result, { highlight });
   const footer = node('div', undefined, 'finding-footer');
   footer.append(node('span', coverageNote(q, result), 'finding-note'), copyButton(() => findingText(spec, q, result, headline)));
+  if (!scaleQuestions[q.id] && q.kind !== 'text') footer.append(exportButton(() => card, spec.title));
   card.append(footer);
   return card;
 }
