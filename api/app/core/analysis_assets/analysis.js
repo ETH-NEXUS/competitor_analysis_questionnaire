@@ -37,6 +37,7 @@ const deleteUrl = document.getElementById('delete-url').dataset.url;
 const vendorUrl = document.getElementById('vendor-url').dataset.url;
 const openOverviewRows = new Set();
 const openFindingSections = new Set();
+let findingScope = '';
 const csrfToken = document.querySelector('#grouping-security input[name=csrfmiddlewaretoken]').value;
 const productFilters = { function: '', specialty: '', source: '' };
 const openEditors = new Set();
@@ -2625,6 +2626,17 @@ function renderFindings(rows) {
   if (!productRows.length) { intro.append(node('p', 'No current-version submissions are available yet.')); return fragments; }
   fragments.push(participationSection(vendorGroups(productRows)));
   fragments.push(compositionSection(productRows));
+  const scoped = findingScope ? productRows.filter(response => response.scopes.includes(findingScope)) : productRows;
+  const filter = node('div', undefined, 'module-chip-group finding-filter');
+  filter.append(node('span', 'Show findings for', 'module-chip-title'));
+  for (const [code, label] of [['', 'All products'], ...Object.entries(data.scopes)]) {
+    const count = code ? productRows.filter(response => response.scopes.includes(code)).length : productRows.length;
+    const chip = node('button', `${label} · ${count}`, 'module-chip'); chip.type = 'button';
+    chip.setAttribute('aria-pressed', String(findingScope === code));
+    chip.addEventListener('click', () => { findingScope = code; const y = window.scrollY; render(); window.scrollTo(0, y); });
+    filter.append(chip);
+  }
+  fragments.push(filter);
   for (const chapter of chapters) {
   const chapterSection = node('section', undefined, 'finding-chapter');
   chapterSection.id = 'chapter-' + chapter.id;
@@ -2656,12 +2668,12 @@ function renderFindings(rows) {
       const lead = group.findings.find(spec => spec.caption && questionById.get(spec.question));
       if (lead) {
         const q = questionById.get(lead.question);
-        const headline = headlineFor(lead, q, distribution(q, productRows), productRows);
+        const headline = headlineFor(lead, q, distribution(q, scoped), scoped);
         if (headline) summary.append(node('span', `${headline.count} / ${headline.total} ${lead.caption}`, 'finding-subgroup-headline'));
       }
       sub.append(summary);
       const grid = node('div', undefined, 'finding-grid');
-      const fill = () => { if (!grid.children.length) for (const spec of group.findings) grid.append(findingCard(spec, productRows)); };
+      const fill = () => { if (!grid.children.length) for (const spec of group.findings) grid.append(findingCard(spec, scoped)); };
       if (sub.open) fill();
       sub.addEventListener('toggle', () => { if (sub.open) { openFindingSections.add(key); fill(); } else openFindingSections.delete(key); });
       sub.append(grid);
