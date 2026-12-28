@@ -37,6 +37,7 @@ const deleteUrl = document.getElementById('delete-url').dataset.url;
 const vendorUrl = document.getElementById('vendor-url').dataset.url;
 const openOverviewRows = new Set();
 const openFindingSections = new Set();
+let findingScope = '';
 const csrfToken = document.querySelector('#grouping-security input[name=csrfmiddlewaretoken]').value;
 const productFilters = { function: '', specialty: '', source: '' };
 const openEditors = new Set();
@@ -384,7 +385,7 @@ function addChart(parent, groups, denominator) {
     const button = node('button', undefined, 'bar');
     const fill = node('span', undefined, 'bar-fill');
     fill.style.width = `${denominator ? voters.length / denominator * 100 : 0}%`;
-    const count = node('span', `${voters.length} (${denominator ? Math.round(voters.length / denominator * 100) : 0}%)`, 'bar-count');
+    const count = node('span', `${voters.length} of ${denominator}`, 'bar-count');
     const names = voters.map(r => `${r.provider}${r.solution ? ' / ' + r.solution : ''} (response #${r.id})`).join('\n');
     const heading = node('span', undefined, 'bar-heading');
     heading.append(node('span', label, 'bar-label'), count);
@@ -415,7 +416,7 @@ function addPie(parent, groups, palette) {
   for (const [label, voters] of groups) {
     const color = colors[index++ % colors.length];
     const percent = voters.length / total * 100;
-    const caption = `${label}: ${voters.length} (${percent.toFixed(1)}%)`;
+    const caption = `${label}: ${voters.length} of ${total}`;
     const names = voters.map(r => `${r.provider}${r.solution ? ' / ' + r.solution : ''} (response #${r.id})`).join('\n');
     const show = () => { tooltip.textContent = `${caption}\n${names || 'No respondents'}`; };
     const button = node('button', undefined, 'pie-key');
@@ -438,7 +439,7 @@ function addPie(parent, groups, palette) {
     svg.append(shape); angle = end;
   }
   layout.append(svg, legend); parent.append(layout, tooltip);
-  parent.append(node('p', 'Percentages are among answered submissions; unanswered and not-asked responses are excluded.', 'muted'));
+  parent.append(node('p', 'Counts are among answered submissions; unanswered and not-asked responses are excluded.', 'muted'));
 }
 function addGroup(groups, label, response) {
   if (!groups.has(label)) groups.set(label, []);
@@ -1375,7 +1376,6 @@ function figureRow(key, groups) {
     value.append(node('span', (spec.kind === 'count' ? result.answered.length : groups.length) ? result.matched.length + ' products' : '—'));
   } else if (result.answered.length) {
     value.append(node('span', result.matched.length + ' / ' + result.eligible));
-    value.append(node('small', Math.round(result.matched.length / result.eligible * 100) + '% of eligible products reporting this'));
   } else value.append(node('span', '—'));
   row.append(value);
   const coverage = node('td', undefined, 'figure-coverage');
@@ -1699,6 +1699,38 @@ function renderOutreach() {
   }
   outreach.append(card);
 }
+// Sample composition: which product groups and functional areas the answers cover, gaps included.
+function compositionSection(productRows) {
+  const section = node('section', undefined, 'presentation-section');
+  section.append(node('h2', 'Sample composition'));
+  const names = list => sortedVendors(list).map(productLabel).join('\n');
+  const cell = (list, cls) => { const td = node('td', String(list.length), cls || 'figure-value'); if (list.length) td.title = names(list); else td.classList.add('zero'); return td; };
+  const groupRows = Object.entries(data.scopes).map(([code, label]) => {
+    const row = node('tr');
+    row.append(node('td', label), cell(productRows.filter(response => response.scopes.includes(code))));
+    return row;
+  });
+  const groupTable = figureTable(groupRows, ['Product group', 'Products']);
+  const groupHead = node('div', undefined, 'finding-title'); groupHead.append(node('h3', 'Product groups'), exportButton(() => groupTable, 'Sample composition product groups', false));
+  section.append(groupHead, groupTable);
+  section.append(node('p', 'A product can belong to more than one group.', 'muted'));
+  const records = clinicalRecords(productRows);
+  const coverTable = (title, labels, field) => {
+    const rowsFor = labels.map(label => {
+      const products = [...new Set(records.filter(record => record[field].includes(label)).map(record => record.response))];
+      const row = node('tr', undefined, products.length ? '' : 'composition-gap');
+      row.append(node('td', label), cell(products.filter(response => response.scopes.includes('A'))), cell(products.filter(response => !response.scopes.includes('A'))));
+      return row;
+    });
+    const table = figureTable(rowsFor, [title, 'Hospital-wide CIS', 'Other products']);
+    const head = node('div', undefined, 'finding-title'); head.append(node('h3', title), exportButton(() => table, `Sample composition ${title}`, false));
+    section.append(head, table);
+  };
+  coverTable('Functional area', data.questions.find(q => q.id === 'clinicalCapabilities')?.options || [], 'functions');
+  coverTable('Specialty', (data.clinical_specialties || []).filter(label => label !== 'Across specialties' && !label.startsWith('Other')), 'specialties');
+  section.append(node('p', 'Hover a number to see the products. Rows with 0 are not covered by the responses. Free-text areas are listed in Product comparison.', 'muted'));
+  return section;
+}
 function participationSection(groups) {
   const section = node('section', undefined, 'presentation-section');
   section.append(node('h2', 'Vendor participation'));
@@ -1907,7 +1939,7 @@ function addDistributionBars(parent, result, { showNoAnswer = true, highlight = 
     const row = node('div', undefined, 'bar-row' + (highlight.includes(entry.label) ? ' highlighted' : '') + (entry.rows.length ? '' : ' zero'));
     const button = node('button', undefined, 'bar'); button.type = 'button';
     const heading = node('span', undefined, 'bar-heading');
-    heading.append(node('span', entry.label, 'bar-label'), node('span', `${entry.rows.length} (${percent(entry.rows.length, total)}%)`, 'bar-count'));
+    heading.append(node('span', entry.label, 'bar-label'), node('span', `${entry.rows.length} of ${total}`, 'bar-count'));
     const track = node('span', undefined, 'bar-track'); const fill = node('span', undefined, 'bar-fill');
     fill.style.width = `${total ? entry.rows.length / total * 100 : 0}%`; track.append(fill);
     button.append(heading, track);
@@ -1920,7 +1952,7 @@ function addDistributionBars(parent, result, { showNoAnswer = true, highlight = 
     const row = node('div', undefined, 'bar-row no-answer');
     const button = node('button', undefined, 'bar'); button.type = 'button';
     const heading = node('span', undefined, 'bar-heading');
-    heading.append(node('span', 'No answer given', 'bar-label'), node('span', `${result.noAnswer.length} (${percent(result.noAnswer.length, total)}%)`, 'bar-count'));
+    heading.append(node('span', 'No answer given', 'bar-label'), node('span', `${result.noAnswer.length} of ${total}`, 'bar-count'));
     const track = node('span', undefined, 'bar-track'); const fill = node('span', undefined, 'bar-fill');
     fill.style.width = `${total ? result.noAnswer.length / total * 100 : 0}%`; track.append(fill);
     button.append(heading, track);
@@ -2390,7 +2422,7 @@ function scaleResult(q, rows) {
   return { config, levels, other, marked, total: levels.reduce((sum, level) => sum + level.rows.length, 0) + other.length };
 }
 const scaleColors = count => scaleRamps[count] || scaleRamps[5];
-function scaleChart(parent, q, rows) {
+function scaleChart(parent, q, rows, ownExport = true) {
   const result = scaleResult(q, rows);
   const { config, levels, other, marked, total } = result;
   if (!total) return;
@@ -2428,7 +2460,7 @@ function scaleChart(parent, q, rows) {
   if (config.marker && marked.size) wrap.append(node('p', `◆ ${marked.size} ${config.marker[1]}`, 'scale-marker'));
   const exportButton = node('button', 'Export graph', 'copy-button'); exportButton.type = 'button';
   exportButton.addEventListener('click', () => exportScale(q, result));
-  wrap.append(exportButton);
+  if (ownExport) wrap.append(exportButton);
   parent.append(wrap);
 }
 // Paper export: counts and answer levels only, no product names.
@@ -2465,6 +2497,47 @@ function scaleSvg(q, result) {
   if (config.marker && marked.size) foot.push(`◆ ${marked.size} ${config.marker[1]}`);
   parts.push(`<text x="${x0}" y="${height - 12}" font-size="11" fill="#7a8f8b">${esc(foot.join(' · '))}</text>`);
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" font-family="Helvetica, Arial, sans-serif">${parts.join('')}</svg>`;
+}
+// Export a graph or table as an image with aggregated numbers only: product names, hover lists,
+// written answers and buttons are stripped from a copy before it is drawn.
+function exportAggregated(element, name, filtered = true) {
+  const box = element.getBoundingClientRect();
+  const copy = element.cloneNode(true);
+  copy.querySelectorAll('.voters, .pie-tooltip, .scale-tip, .open-answers, details, button.copy-button, .export-icon, .finding-footer, .question-link, td.figure-coverage').forEach(item => item.remove());
+  for (const item of [copy, ...copy.querySelectorAll('*')]) { item.removeAttribute('title'); item.removeAttribute('aria-label'); }
+  copy.querySelectorAll('[style*="display: none"]').forEach(item => item.remove());
+  copy.style.margin = '0'; copy.style.width = `${Math.ceil(box.width)}px`;
+  const css = [...document.styleSheets].map(sheet => { try { return [...sheet.cssRules].map(rule => rule.cssText).join('\n'); } catch { return ''; } }).join('\n');
+  const holder = document.createElement('div'); holder.style.cssText = 'position:absolute;left:-10000px;top:0;background:#fff;padding:16px'; holder.append(copy); document.body.append(holder);
+  const width = Math.ceil(holder.offsetWidth), height = Math.ceil(holder.offsetHeight);
+  holder.remove(); holder.style.cssText = 'background:#fff;padding:16px';
+  const xml = new XMLSerializer().serializeToString(holder);
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}"><foreignObject width="100%" height="100%"><div xmlns="http://www.w3.org/1999/xhtml" style="font-family:system-ui,sans-serif;color:#173331"><style>${css.replace(/</g, '\\3c ')}</style>${xml}</div></foreignObject></svg>`;
+  const source = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
+  const file = name.replace(/[^a-z0-9-]+/gi, '-').replace(/^-|-$/g, '').toLowerCase() || 'finding';
+  const download = (href, extension) => { const link = document.createElement('a'); link.href = href; link.download = `${file}.${extension}`; document.body.append(link); link.click(); link.remove(); };
+  const image = new Image();
+  image.onload = () => {
+    try {
+      const canvas = document.createElement('canvas'); canvas.width = width * 2; canvas.height = height * 2;
+      const context = canvas.getContext('2d'); context.scale(2, 2); context.fillStyle = '#fff'; context.fillRect(0, 0, width, height); context.drawImage(image, 0, 0);
+      download(canvas.toDataURL('image/png'), 'png');
+    } catch { download(source, 'svg'); }
+  };
+  image.onerror = () => download(source, 'svg');
+  image.src = source;
+}
+const EXPORT_ICON = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V3"/><path d="m7 8 5-5 5 5"/><path d="M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/></svg>';
+function exportIcon(onClick, name) {
+  const button = node('button', undefined, 'export-icon'); button.type = 'button';
+  button.innerHTML = EXPORT_ICON;
+  button.title = `Export ${name} (aggregated, no product names)`;
+  button.setAttribute('aria-label', button.title);
+  button.addEventListener('click', onClick);
+  return button;
+}
+function exportButton(getElement, name, filtered = true) {
+  return exportIcon(() => exportAggregated(getElement(), name, filtered), name);
 }
 function exportScale(q, result) {
   const svg = scaleSvg(q, result);
@@ -2521,7 +2594,7 @@ function aiMentions(rows) {
 function findingText(spec, q, result, headline) {
   const lines = [`${spec.title} (Q${q.number}, ${result.asked.length} products asked)`];
   if (headline) lines.push(`${headline.count} of ${headline.total} products ${spec.caption}`);
-  for (const entry of result.bars) lines.push(`- ${entry.label}: ${entry.rows.length} (${percent(entry.rows.length, result.asked.length)}%)`);
+  for (const entry of result.bars) lines.push(`- ${entry.label}: ${entry.rows.length} of ${result.asked.length}`);
   if (result.noAnswer.length) lines.push(`- No answer: ${result.noAnswer.length}`);
   return lines.join('\n');
 }
@@ -2538,7 +2611,7 @@ function findingCard(spec, rows) {
   const card = node('article', undefined, 'finding-card');
   if (spec.aiMentions) {
     const found = aiMentions(rows);
-    card.append(node('h3', spec.title));
+    const aiTitle = node('div', undefined, 'finding-title'); aiTitle.append(node('h3', spec.title), exportButton(() => card, spec.title)); card.append(aiTitle);
     const figure = node('div', undefined, 'finding-figure');
     figure.append(node('strong', `${found.length} / ${rows.length}`), node('span', 'products mention AI, speech recognition or language models somewhere in their answers'));
     card.append(figure);
@@ -2552,7 +2625,11 @@ function findingCard(spec, rows) {
   const result = distribution(q, rows);
   const headline = spec.caption ? headlineFor(spec, q, result, rows) : null;
   const title = node('div', undefined, 'finding-title');
-  title.append(node('h3', spec.title), questionButton(q.id));
+  const tools = node('span', undefined, 'finding-tools');
+  tools.append(questionButton(q.id));
+  if (scaleQuestions[q.id]) tools.append(exportIcon(() => exportScale(q, scaleResult(q, rows)), spec.title));
+  else if (q.kind !== 'text') tools.append(exportButton(() => card, spec.title));
+  title.append(node('h3', spec.title), tools);
   card.append(title);
   if (headline) {
     const figure = node('div', undefined, 'finding-figure');
@@ -2566,7 +2643,7 @@ function findingCard(spec, rows) {
   const highlight = spec.options || spec.only || (figureSpecs[spec.measure]?.terms || []).filter(term => term.id === q.id).flatMap(term => term.labels);
   if (spec.hostingPie) hostingPie(card, q, result);
   else if (spec.costsStack) costsStack(card, q, result);
-  else if (scaleQuestions[q.id]) scaleChart(card, q, rows);
+  else if (scaleQuestions[q.id]) scaleChart(card, q, rows, false);
   else if (q.kind === 'text') {
     const list = node('dl', undefined, 'open-answers');
     for (const response of sortedVendors(result.answered)) list.append(node('dt', productLabel(response)), node('dd', response.answers[q.id]));
@@ -2595,7 +2672,19 @@ function renderFindings(rows) {
   intro.append(nav);
   const fragments = [intro];
   if (!productRows.length) { intro.append(node('p', 'No current-version submissions are available yet.')); return fragments; }
+  const scoped = findingScope ? productRows.filter(response => response.scopes.includes(findingScope)) : productRows;
+  const filter = node('div', undefined, 'module-chip-group finding-filter');
+  filter.append(node('span', 'Show findings for', 'module-chip-title'));
+  for (const [code, label] of [['', 'All products'], ...Object.entries(data.scopes)]) {
+    const count = code ? productRows.filter(response => response.scopes.includes(code)).length : productRows.length;
+    const chip = node('button', `${label} · ${count}`, 'module-chip'); chip.type = 'button';
+    chip.setAttribute('aria-pressed', String(findingScope === code));
+    chip.addEventListener('click', () => { findingScope = code; const y = window.scrollY; render(); window.scrollTo(0, y); });
+    filter.append(chip);
+  }
+  fragments.push(filter);
   fragments.push(participationSection(vendorGroups(productRows)));
+  fragments.push(compositionSection(productRows));
   for (const chapter of chapters) {
   const chapterSection = node('section', undefined, 'finding-chapter');
   chapterSection.id = 'chapter-' + chapter.id;
@@ -2627,12 +2716,12 @@ function renderFindings(rows) {
       const lead = group.findings.find(spec => spec.caption && questionById.get(spec.question));
       if (lead) {
         const q = questionById.get(lead.question);
-        const headline = headlineFor(lead, q, distribution(q, productRows), productRows);
+        const headline = headlineFor(lead, q, distribution(q, scoped), scoped);
         if (headline) summary.append(node('span', `${headline.count} / ${headline.total} ${lead.caption}`, 'finding-subgroup-headline'));
       }
       sub.append(summary);
       const grid = node('div', undefined, 'finding-grid');
-      const fill = () => { if (!grid.children.length) for (const spec of group.findings) grid.append(findingCard(spec, productRows)); };
+      const fill = () => { if (!grid.children.length) for (const spec of group.findings) grid.append(findingCard(spec, scoped)); };
       if (sub.open) fill();
       sub.addEventListener('toggle', () => { if (sub.open) { openFindingSections.add(key); fill(); } else openFindingSections.delete(key); });
       sub.append(grid);
